@@ -1,3 +1,7 @@
 import { createRoot } from 'react-dom/client';
+import { App } from './App';
+import { bindFeltTheme } from './store/prefs';
+import './styles.css';
 
-createRoot(document.getElementById('root')!).render(<p>Poker with Friends — coming soon.</p>);
+bindFeltTheme();
+createRoot(document.getElementById('root')!).render(<App />);

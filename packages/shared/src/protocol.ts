@@ -512,7 +512,6 @@ export type ClientMessage =
   | { type: 'getHands'; before?: number; limit?: number }
   | { type: 'getHand'; n: number }
   | { type: 'getLog' }
-  | { type: 'ping'; t: number }
   | ({ type: 'host' } & HostCommand);
 
 // ───────────────────────────── Server → client ─────────────────────────────
@@ -537,8 +536,14 @@ export type ServerMessage =
   | { type: 'hand'; record: HandRecord }
   | { type: 'fullLog'; entries: LogEntry[] }
   /** `fatal` errors are followed by the server closing the socket. */
-  | { type: 'error'; code: ErrorCode; message: string; fatal: boolean }
-  | { type: 'pong'; t: number; serverNow: number };
+  | { type: 'error'; code: ErrorCode; message: string; fatal: boolean };
+
+/**
+ * Keep-alive: the client sends this bare string (not JSON) every so often and
+ * the server answers with `KEEPALIVE_PONG` without waking the room.
+ */
+export const KEEPALIVE_PING = 'ping';
+export const KEEPALIVE_PONG = 'pong';
 
 // ───────────────────────────── HTTP API ─────────────────────────────
 

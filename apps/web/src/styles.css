@@ -1,0 +1,179 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/inter';
+
+/*
+ * Design tokens. Use these through Tailwind utilities (bg-surface, text-muted,
+ * border-line, text-gold …) rather than hard-coded colours, so every screen
+ * shares one palette.
+ */
+@theme {
+  --color-bg: #090d12;
+  --color-surface: #111821;
+  --color-surface-2: #18212c;
+  --color-surface-3: #212c3a;
+  --color-line: #2a3646;
+  --color-ink: #e9eef5;
+  --color-muted: #8f9cae;
+  --color-faint: #5c697a;
+
+  --color-accent: #34d399;
+  --color-accent-strong: #10b981;
+  --color-accent-ink: #04241a;
+  --color-gold: #f6c453;
+  --color-danger: #f4506b;
+  --color-info: #4cb8ff;
+  --color-warn: #fb9a3c;
+
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+
+  --radius-card: 0.45rem;
+  --shadow-pop: 0 12px 40px rgb(0 0 0 / 0.55);
+
+  --animate-pop-in: pop-in 160ms ease-out;
+  --animate-fade-in: fade-in 200ms ease-out;
+  --animate-pulse-ring: pulse-ring 1.4s ease-out infinite;
+
+  @keyframes pop-in {
+    from {
+      opacity: 0;
+      transform: translateY(6px) scale(0.97);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  @keyframes pulse-ring {
+    0% {
+      box-shadow: 0 0 0 0 rgb(52 211 153 / 0.55);
+    }
+    100% {
+      box-shadow: 0 0 0 14px rgb(52 211 153 / 0);
+    }
+  }
+}
+
+/* Table felt themes, chosen in preferences via <html data-felt="…">. */
+:root,
+[data-felt='green'] {
+  --felt-hi: #2c8a62;
+  --felt-lo: #124a33;
+  --felt-rail: #0c2a1e;
+}
+[data-felt='blue'] {
+  --felt-hi: #2d6fb0;
+  --felt-lo: #133a66;
+  --felt-rail: #0b2340;
+}
+[data-felt='red'] {
+  --felt-hi: #a8394a;
+  --felt-lo: #5c1826;
+  --felt-rail: #360d16;
+}
+[data-felt='purple'] {
+  --felt-hi: #6d4bb3;
+  --felt-lo: #352063;
+  --felt-rail: #1f123d;
+}
+[data-felt='slate'] {
+  --felt-hi: #46566a;
+  --felt-lo: #222c39;
+  --felt-rail: #131a23;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    margin: 0;
+    background: var(--color-bg);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    overscroll-behavior: none;
+  }
+  button {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: not-allowed;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+  ::selection {
+    background: rgb(52 211 153 / 0.35);
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-line) transparent;
+  }
+}
+
+/*
+ * Shared component classes. Prefer these over re-inventing buttons and inputs
+ * so every panel looks the same.
+ */
+@layer components {
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-3.5 py-2 text-sm font-semibold transition select-none;
+    @apply border border-transparent disabled:opacity-45;
+  }
+  .btn-primary {
+    @apply bg-accent-strong text-accent-ink hover:bg-accent;
+  }
+  .btn-secondary {
+    @apply border-line bg-surface-2 text-ink hover:bg-surface-3;
+  }
+  .btn-ghost {
+    @apply text-muted hover:bg-surface-2 hover:text-ink;
+  }
+  .btn-danger {
+    @apply bg-danger/90 text-white hover:bg-danger;
+  }
+  .btn-gold {
+    @apply bg-gold text-black hover:brightness-110;
+  }
+  .btn-sm {
+    @apply rounded-md px-2.5 py-1 text-xs;
+  }
+  .btn-lg {
+    @apply rounded-xl px-5 py-3 text-base;
+  }
+  .btn-icon {
+    @apply inline-flex h-9 w-9 items-center justify-center rounded-lg text-muted transition hover:bg-surface-2 hover:text-ink;
+  }
+
+  .input {
+    @apply w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm text-ink placeholder:text-faint;
+    @apply focus:border-accent focus:outline-none disabled:opacity-50;
+  }
+  .label {
+    @apply mb-1 block text-xs font-medium text-muted;
+  }
+  .panel {
+    @apply rounded-xl border border-line bg-surface;
+  }
+  .pill {
+    @apply inline-flex items-center gap-1 rounded-full border border-line bg-surface-2 px-2 py-0.5 text-xs font-medium text-muted;
+  }
+  .kbd {
+    @apply rounded border border-line bg-surface-2 px-1.5 py-0.5 font-mono text-[10px] text-muted;
+  }
+  /* Numbers that should not jiggle as they change. */
+  .chips {
+    @apply font-semibold tabular-nums;
+  }
+}
