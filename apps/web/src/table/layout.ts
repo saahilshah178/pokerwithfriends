@@ -1,0 +1,309 @@
+import type { CardSize } from '../components/PlayingCard';
+
+/**
+ * Geometry of the table for a given container size.
+ *
+ * Seats sit on a capsule ("stadium") path, the felt is the same capsule, and
+ * seats are spread evenly along its perimeter starting from bottom centre and
+ * going clockwise (the direction of play). The capsule is wide on landscape
+ * containers and tall on portrait ones, so the same code serves desktop and
+ * phones. All coordinates are pixels relative to the container's top-left.
+ */
+
+export interface SeatBox {
+  /** Seat number. */
+  seat: number;
+  /** Position around the table, 0 = bottom centre (the viewer). */
+  slot: number;
+  /** Centre of the seat box. */
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** Unit vector pointing from the seat into the table. */
+  nx: number;
+  ny: number;
+  /** Where this seat's bet chips sit. */
+  betX: number;
+  betY: number;
+  /** Where the dealer button sits when this seat has it. */
+  buttonX: number;
+  buttonY: number;
+  /** Which side of the table the seat is on, for placing popovers and bubbles. */
+  side: 'top' | 'bottom' | 'left' | 'right';
+  hero: boolean;
+}
+
+export interface SeatMetrics {
+  w: number;
+  h: number;
+  plateH: number;
+  card: CardSize;
+  cardH: number;
+  avatar: number;
+}
+
+export interface TableLayout {
+  width: number;
+  height: number;
+  compact: boolean;
+  portrait: boolean;
+  felt: { x: number; y: number; w: number; h: number };
+  cx: number;
+  cy: number;
+  seats: SeatBox[];
+  seat: SeatMetrics;
+  hero: SeatMetrics;
+  /** Card size for the community cards. */
+  boardCard: CardSize;
+  /** Width available to the centre content (board, pot, result line). */
+  centerW: number;
+  /** Vertical centre of the board row. */
+  boardY: number;
+  /** Where the pot chips are drawn (bets fly here on collect). */
+  potX: number;
+  potY: number;
+}
+
+export const CARD_WIDTH: Record<CardSize, number> = { xs: 26, sm: 34, md: 46, lg: 60, xl: 78 };
+export const cardHeight = (size: CardSize) => Math.round(CARD_WIDTH[size] * 1.4);
+
+function metrics(compact: boolean, hero: boolean, big: boolean): SeatMetrics {
+  if (compact) {
+    if (hero) {
+      const card: CardSize = 'lg';
+      const cardH = cardHeight(card);
+      return { w: 132, plateH: 42, h: 42 + cardH - 22, card, cardH, avatar: 30 };
+    }
+    const card: CardSize = 'sm';
+    const cardH = cardHeight(card);
+    return { w: 92, plateH: 38, h: 38 + cardH - 16, card, cardH, avatar: 26 };
+  }
+  if (hero) {
+    const card: CardSize = big ? 'xl' : 'lg';
+    const cardH = cardHeight(card);
+    return { w: 176, plateH: 56, h: 56 + cardH - 30, card, cardH, avatar: 42 };
+  }
+  const card: CardSize = big ? 'md' : 'sm';
+  const cardH = cardHeight(card);
+  return { w: big ? 150 : 132, plateH: big ? 52 : 46, h: (big ? 52 : 46) + cardH - (big ? 22 : 18), card, cardH, avatar: big ? 38 : 32 };
+}
+
+interface PathPoint {
+  x: number;
+  y: number;
+  nx: number;
+  ny: number;
+}
+
+/** Point at arc length `s` on a capsule centred at the origin, starting bottom centre, going clockwise on screen. */
+function capsulePoint(w: number, h: number, s: number): PathPoint {
+  if (w >= h) {
+    const r = h / 2;
+    const L = w - h;
+    const P = 2 * L + 2 * Math.PI * r;
+    let t = ((s % P) + P) % P;
+    // Bottom straight, from centre towards the left.
+    if (t <= L / 2) return { x: -t, y: r, nx: 0, ny: -1 };
+    t -= L / 2;
+    // Left semicircle, bottom → top.
+    if (t <= Math.PI * r) {
+      const a = Math.PI / 2 + t / r; // 90° (bottom) → 270° (top)
+      const x = -L / 2 + r * Math.cos(a);
+      const y = r * Math.sin(a);
+      return { x, y, nx: -Math.cos(a), ny: -Math.sin(a) };
+    }
+    t -= Math.PI * r;
+    // Top straight, left → right.
+    if (t <= L) return { x: -L / 2 + t, y: -r, nx: 0, ny: 1 };
+    t -= L;
+    // Right semicircle, top → bottom.
+    if (t <= Math.PI * r) {
+      const a = -Math.PI / 2 + t / r; // 270° → 90° through 0°
+      const x = L / 2 + r * Math.cos(a);
+      const y = r * Math.sin(a);
+      return { x, y, nx: -Math.cos(a), ny: -Math.sin(a) };
+    }
+    t -= Math.PI * r;
+    return { x: L / 2 - t, y: r, nx: 0, ny: -1 };
+  }
+  const r = w / 2;
+  const L = h - w;
+  const P = 2 * L + 2 * Math.PI * r;
+  let t = ((s % P) + P) % P;
+  // Bottom semicircle, first quarter: bottom centre → left.
+  const quarter = (Math.PI * r) / 2;
+  if (t <= quarter) {
+    const a = Math.PI / 2 + t / r;
+    return { x: r * Math.cos(a), y: L / 2 + r * Math.sin(a), nx: -Math.cos(a), ny: -Math.sin(a) };
+  }
+  t -= quarter;
+  // Left straight, bottom → top.
+  if (t <= L) return { x: -r, y: L / 2 - t, nx: 1, ny: 0 };
+  t -= L;
+  // Top semicircle, left → right.
+  if (t <= Math.PI * r) {
+    const a = Math.PI + t / r;
+    return { x: r * Math.cos(a), y: -L / 2 + r * Math.sin(a), nx: -Math.cos(a), ny: -Math.sin(a) };
+  }
+  t -= Math.PI * r;
+  // Right straight, top → bottom.
+  if (t <= L) return { x: r, y: -L / 2 + t, nx: -1, ny: 0 };
+  t -= L;
+  const a = t / r;
+  return { x: r * Math.cos(a), y: L / 2 + r * Math.sin(a), nx: -Math.cos(a), ny: -Math.sin(a) };
+}
+
+function capsulePerimeter(w: number, h: number): number {
+  const r = Math.min(w, h) / 2;
+  const L = Math.abs(w - h);
+  return 2 * L + 2 * Math.PI * r;
+}
+
+/** Support function of an axis-aligned box: how far its edge is from its centre along (nx, ny). */
+function extent(w: number, h: number, nx: number, ny: number): number {
+  return Math.abs(nx) * (w / 2) + Math.abs(ny) * (h / 2);
+}
+
+export function computeLayout(
+  width: number,
+  height: number,
+  maxSeats: number,
+  /** Seat shown at the bottom centre (the viewer's seat, or 0). */
+  bottomSeat: number,
+  heroSeated: boolean,
+): TableLayout {
+  const W = Math.max(280, width);
+  const H = Math.max(200, height);
+  const compact = W < 720 || H < 500;
+  const big = !compact && W >= 900 && H >= 620;
+  const seat = metrics(compact, false, big);
+  // Very short containers (a phone held sideways) cannot fit the large hero cards.
+  const short = H < 320;
+  const hero = heroSeated && !short ? metrics(compact, true, big) : seat;
+  const margin = compact ? 4 : 12;
+
+  // The seat path: seat centres lie on it, and the felt is drawn on it.
+  let pw = W - seat.w - margin * 2;
+  let ph = H - seat.h - margin * 2;
+  const portrait = ph > pw;
+  // Keep the table from becoming a thin stick on extreme aspect ratios.
+  if (!portrait && pw > ph * (short ? 6 : 2.3)) pw = ph * (short ? 6 : 2.3);
+  if (portrait && ph > pw * 2.6) ph = pw * 2.6;
+  const cx = W / 2;
+  // On a portrait phone the hero seat is tall; shift the table up a little so the gap is even.
+  const cy = H / 2;
+
+  const n = Math.max(2, maxSeats);
+  const P = capsulePerimeter(pw, ph);
+  const step = P / n;
+  const seats: SeatBox[] = [];
+  for (let slot = 0; slot < n; slot++) {
+    const s = (bottomSeat + slot) % n;
+    const pt = capsulePoint(pw, ph, slot * step);
+    const isHero = heroSeated && slot === 0;
+    const m = isHero ? hero : seat;
+    let x = cx + pt.x;
+    let y = cy + pt.y;
+    if (isHero) {
+      // Bottom-align the taller hero box with the regular bottom edge.
+      y = cy + pt.y + seat.h / 2 - m.h / 2;
+    }
+    // Keep every seat fully inside the container.
+    x = Math.min(W - margin - m.w / 2, Math.max(margin + m.w / 2, x));
+    y = Math.min(H - margin - m.h / 2, Math.max(margin + m.h / 2, y));
+
+    const side: SeatBox['side'] =
+      Math.abs(pt.ny) >= Math.abs(pt.nx) ? (pt.ny < 0 ? 'bottom' : 'top') : pt.nx > 0 ? 'left' : 'right';
+
+    // Bets go just inside the seat, towards the middle of the table.
+    let bx: number;
+    let by: number;
+    const gap = compact ? 14 : 22;
+    const sideStraight = portrait && (side === 'left' || side === 'right') && Math.abs(pt.ny) < 0.2;
+    if (sideStraight) {
+      // Phones: seats on the long sides keep their bets beside the plate, so the board keeps its width.
+      bx = x + pt.nx * (m.w / 2 - 6);
+      by = y + m.h / 2 + 12;
+    } else {
+      const d = extent(m.w, m.h, pt.nx, pt.ny) + gap;
+      bx = x + pt.nx * d;
+      by = y + pt.ny * d;
+    }
+    // Dealer button: beside the bet, perpendicular to the inward direction.
+    const px = -pt.ny;
+    const py = pt.nx;
+    const off = compact ? 30 : 44;
+    let btnX = bx + px * off;
+    let btnY = by + py * off;
+    if (sideStraight) {
+      btnX = x + pt.nx * (m.w / 2 + 2);
+      btnY = y - m.h / 2 + 8;
+    }
+
+    seats.push({ seat: s, slot, x, y, w: m.w, h: m.h, nx: pt.nx, ny: pt.ny, betX: bx, betY: by, buttonX: btnX, buttonY: btnY, side, hero: isHero });
+  }
+
+  // Centre content width: inside the side seats and their bets.
+  const sideInset = portrait ? seat.w + 8 : seat.w + (compact ? 70 : 150);
+  const centerW = Math.max(150, Math.min(pw - sideInset, compact ? 340 : 560));
+  const boardCard = short ? (H < 240 ? 'xs' : 'sm') : pickBoardCard(centerW, compact, big);
+  const boardY = portrait ? portraitBoardY(seats, cy, ph, cardHeight(boardCard)) : cy - (compact ? 6 : 10);
+  const potY = boardY - cardHeight(boardCard) / 2 - (compact ? 22 : 30);
+
+  return {
+    width: W,
+    height: H,
+    compact,
+    portrait,
+    felt: { x: cx - pw / 2, y: cy - ph / 2, w: pw, h: ph },
+    cx,
+    cy,
+    seats,
+    seat,
+    hero,
+    boardCard,
+    centerW,
+    boardY,
+    potX: cx,
+    potY,
+  };
+}
+
+/**
+ * On a tall table the seats along the long sides can sit level with the
+ * middle. Put the board (with the pot above and the result line below) in
+ * the widest vertical gap between those seats, as close to the centre as
+ * possible.
+ */
+function portraitBoardY(seats: SeatBox[], cy: number, ph: number, cardH: number): number {
+  const sideBands = seats
+    .filter((s) => s.side === 'left' || s.side === 'right')
+    // The seat box plus the bet or result tag drawn under it.
+    .map((s) => [s.y - s.h / 2, s.y + s.h / 2 + 30] as const);
+  const above = cardH / 2 + 30;
+  const below = cardH / 2 + 50;
+  let best = cy;
+  let bestScore = -Infinity;
+  for (let y = cy - ph * 0.28; y <= cy + ph * 0.18; y += 2) {
+    let overlap = 0;
+    for (const [top, bottom] of sideBands) {
+      overlap += Math.max(0, Math.min(bottom, y + below) - Math.max(top, y - above));
+    }
+    const score = -overlap * 50 - Math.abs(y - (cy - 8));
+    if (score > bestScore) {
+      bestScore = score;
+      best = y;
+    }
+  }
+  return best;
+}
+
+function pickBoardCard(centerW: number, compact: boolean, big: boolean): CardSize {
+  const sizes: CardSize[] = big ? ['lg', 'md', 'sm'] : compact ? ['md', 'sm', 'xs'] : ['md', 'sm', 'xs'];
+  for (const size of sizes) {
+    const gap = size === 'xs' ? 3 : 5;
+    if (CARD_WIDTH[size] * 5 + gap * 4 <= centerW) return size;
+  }
+  return 'xs';
+}
