@@ -153,7 +153,11 @@ export interface HandSeatView {
    * this viewer. A viewer always sees their own cards.
    */
   cards: [Card | null, Card | null] | null;
-  /** Most recent action in the current betting round, for the seat's action bubble. */
+  /**
+   * Most recent action in the current betting round, for the seat's action bubble.
+   * `amount` is the raise-to total for bet/raise, the chips added for call and
+   * blind/ante posts, and 0 for fold/check.
+   */
   lastAction: { type: ActionType | 'sb' | 'bb' | 'ante'; amount: number; allIn: boolean } | null;
   /** e.g. "Two Pair, Aces and Kings". Present whenever both cards are visible to the viewer. */
   handDesc: string | null;
@@ -183,7 +187,7 @@ export interface PotResult {
 }
 
 export type HandStage =
-  /** Players are acting. */
+  /** Players are acting, or a finished betting round is waiting for the next street (`toAct` is null then). */
   | 'betting'
   /** All-in players are voting on running it twice. */
   | 'ritVote'
@@ -367,6 +371,7 @@ export type GameEvent =
   | { t: 'handStart'; n: number }
   | { t: 'post'; seat: number; kind: 'ante' | 'sb' | 'bb'; amount: number }
   | { t: 'deal' }
+  /** `amount`: raise-to total for bet/raise, chips added for call, 0 for fold/check. `auto`: forced by a timeout or away status. */
   | { t: 'action'; seat: number; action: ActionType; amount: number; allIn: boolean; auto: boolean }
   | { t: 'collect' }
   | { t: 'street'; street: 'flop' | 'turn' | 'river'; board: number; cards: Card[] }
