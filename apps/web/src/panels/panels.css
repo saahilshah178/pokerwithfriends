@@ -1,0 +1,85 @@
+/* Styles for the side panel, dialogs and home page that utilities cannot express. */
+
+@media (max-width: 1023.98px) {
+  .pwf-drawer {
+    animation: pwf-slide-in 180ms ease-out;
+  }
+}
+
+@keyframes pwf-slide-in {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+/* Briefly pulse the player row the table asked us to focus. */
+.pwf-focus-flash {
+  animation: pwf-focus-flash 1.6s ease-out;
+}
+
+@keyframes pwf-focus-flash {
+  0%,
+  35% {
+    background-color: rgb(246 196 83 / 0.16);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+/* Range input in theme colours. */
+.pwf-range {
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--color-accent-strong) 0 var(--fill, 50%),
+    var(--color-surface-3) var(--fill, 50%) 100%
+  );
+  outline-offset: 4px;
+}
+.pwf-range:disabled {
+  opacity: 0.45;
+}
+.pwf-range::-webkit-slider-thumb {
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--color-ink);
+  border: 3px solid var(--color-accent-strong);
+}
+.pwf-range::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--color-ink);
+  border: 3px solid var(--color-accent-strong);
+}
+
+/* Felt swatches pick up the felt variables of their own data-felt attribute. */
+.pwf-felt-swatch {
+  background: radial-gradient(ellipse at 50% 35%, var(--felt-hi), var(--felt-lo) 75%);
+  box-shadow: inset 0 0 0 3px var(--felt-rail);
+}
+
+/* Home page backdrop. */
+.pwf-home-glow {
+  background:
+    radial-gradient(60rem 30rem at 50% -8rem, rgb(16 185 129 / 0.16), transparent 70%),
+    radial-gradient(40rem 24rem at 85% 10%, rgb(246 196 83 / 0.06), transparent 70%);
+}
+
+.pwf-no-scrollbar {
+  scrollbar-width: none;
+}
+.pwf-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
