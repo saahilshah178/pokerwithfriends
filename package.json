@@ -1,0 +1,23 @@
+{
+  "name": "pokerwithfriends",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev:server & npm run dev:web",
+    "dev:server": "npm run dev -w @pwf/server",
+    "dev:web": "npm run dev -w @pwf/web",
+    "build": "npm run build -w @pwf/web",
+    "test": "vitest run",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "deploy:server": "npm run deploy -w @pwf/server"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.1"
+  }
+}
