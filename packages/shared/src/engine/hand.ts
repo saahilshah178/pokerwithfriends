@@ -320,9 +320,13 @@ function returnUncalled(s: HandState): void {
 
 /** Rebuilds `pots` from everything committed so far (call with no live bets outstanding). */
 function buildPots(s: HandState): void {
-  const contrib = s.seats.map((p) => p.committed - p.ante);
-  const antes = s.seats.reduce((a, p) => a + p.ante, 0);
-  const caps = [...new Set(s.seats.filter((p) => live(p) && p.allIn).map((p) => p.committed - p.ante))].sort((a, b) => a - b);
+  // A big blind ante is dead money in the main pot. Classic antes are layered
+  // like any other chips, so a player all-in for less than the ante can win
+  // only the matching part of each opponent's ante.
+  const dead = (p: HandSeatState) => (s.blinds.anteType === 'bigBlind' ? p.ante : 0);
+  const contrib = s.seats.map((p) => p.committed - dead(p));
+  const antes = s.seats.reduce((a, p) => a + dead(p), 0);
+  const caps = [...new Set(s.seats.filter((p) => live(p) && p.allIn).map((p) => p.committed - dead(p)))].sort((a, b) => a - b);
   caps.push(Infinity);
   const pots: PotView[] = [];
   let prev = 0;

@@ -336,12 +336,13 @@ describe('antes', () => {
     expect(g.toAct).toBe(0);
     expect(g.legal(0)).toMatchObject({ callAmount: 7, canRaise: false });
     g.act(0, 'call');
+    // Seat 1 is all-in for 3 of its 5 ante: it can win only 3 from each player.
     expect(g.state.pots).toEqual([
-      { amount: 13, eligible: [0, 1, 2] },
-      { amount: 14, eligible: [0, 2] },
+      { amount: 9, eligible: [0, 1, 2] },
+      { amount: 18, eligible: [0, 2] },
     ]);
     g.advanceAll();
-    expect(g.stacks()).toEqual({ 0: 988, 1: 13, 2: 14 });
+    expect(g.stacks()).toEqual({ 0: 988, 1: 9, 2: 18 });
   });
 
   it('classic: amount to call is still the full big blind when the big blind is short', () => {
