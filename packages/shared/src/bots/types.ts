@@ -28,7 +28,13 @@ export interface BotContext {
   playersWithChips: number;
   /** Players who still act after the bot in this betting round. */
   playersBehind: number;
-  /** Seats between the bot and the button going clockwise; 0 means the bot is the button. */
+  /**
+   * How many dealt-in players sit between the bot and the button, counting
+   * clockwise from the bot until the button is reached. 0 = the bot is the
+   * button, 1 = the button is the next player clockwise (cutoff), and with
+   * three or more players tableSize - 1 = small blind, tableSize - 2 = big
+   * blind, tableSize - 3 = first to act preflop.
+   */
   seatsFromButton: number;
   /** Players dealt into the hand. */
   tableSize: number;
