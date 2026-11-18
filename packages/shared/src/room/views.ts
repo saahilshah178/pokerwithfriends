@@ -1,0 +1,180 @@
+/**
+ * Per-viewer `RoomView`s. The parts every viewer shares are built once per
+ * broadcast; only `you` and the hand (hole-card visibility) differ.
+ */
+import { canRabbitHunt, canShowCards, handViewFor, legalActionsFor } from '../engine';
+import type {
+  BlindsView,
+  HandView,
+  LedgerRow,
+  PlayerView,
+  RoomView,
+  SeatRequestView,
+  YouView,
+} from '../protocol';
+import { blindElapsed } from './flow';
+import { canRebuy } from './seats';
+import {
+  handLive,
+  handSeatOf,
+  isBusted,
+  isConnected,
+  levelBlinds,
+  type PlayerRec,
+  type RoomState,
+} from './state';
+
+function playerStatus(s: RoomState, p: PlayerRec): PlayerView['status'] {
+  if (p.seat === null) return 'active';
+  if (isBusted(s, p)) return 'busted';
+  return p.away ? 'away' : 'active';
+}
+
+/** Chips behind right now (the engine's split while dealt into a live hand). */
+function chipsBehind(s: RoomState, p: PlayerRec): number {
+  if (handLive(s)) {
+    const hs = s.hand!.state.seats.find((q) => q.playerId === p.id);
+    if (hs) return hs.stack;
+  }
+  return p.stack;
+}
+
+function blindsView(s: RoomState, now: number): BlindsView {
+  const bp = s.blinds;
+  const cur = levelBlinds(s.settings, bp.level);
+  const sched = s.settings.blindSchedule;
+  const view: BlindsView = { level: bp.level + 1, sb: cur.sb, bb: cur.bb, ante: cur.ante, next: null, remaining: null, levelEndsAt: null };
+  if (sched.mode === 'off') return view;
+  view.next = levelBlinds(s.settings, bp.level + 1);
+  if (sched.mode === 'hands') view.remaining = { unit: 'hands', value: Math.max(0, sched.interval - bp.hands) };
+  else if (sched.mode === 'orbits') view.remaining = { unit: 'orbits', value: Math.max(0, sched.interval - bp.orbits) };
+  else {
+    const left = Math.max(0, sched.interval * 60_000 - blindElapsed(s, now));
+    view.remaining = { unit: 'ms', value: left };
+    if (bp.clockSince !== null) view.levelEndsAt = now + left;
+  }
+  return view;
+}
+
+/** Everything in a `RoomView` except `you` and `hand`. */
+export type SharedView = Omit<RoomView, 'you' | 'hand'>;
+
+export function sharedView(s: RoomState, now: number): SharedView {
+  const players: PlayerView[] = s.players
+    .filter((p) => !p.removed && (p.seat !== null || p.id === s.hostId || isConnected(s, p)))
+    .map((p) => ({
+      id: p.id,
+      name: p.name,
+      seat: p.seat,
+      stack: chipsBehind(s, p),
+      status: playerStatus(s, p),
+      connected: isConnected(s, p),
+      isBot: p.isBot,
+      botLevel: p.botLevel,
+      timeChips: p.timeChips,
+      rebuys: p.rebuys,
+      place: p.place,
+    }));
+  const seats: (string | null)[] = Array.from({ length: s.settings.maxSeats }, () => null);
+  for (const p of s.players) if (p.seat !== null && !p.removed && p.seat < seats.length) seats[p.seat] = p.id;
+  const seatRequests: SeatRequestView[] = s.seatRequests.map((r) => ({
+    playerId: r.playerId,
+    name: s.players.find((p) => p.id === r.playerId)?.name ?? '',
+    seat: r.seat,
+  }));
+  const ledger: LedgerRow[] = s.players
+    .filter((p) => p.boughtIn)
+    .map((p) => ({
+      playerId: p.id,
+      name: p.name,
+      buyIn: p.buyIn,
+      cashOut: p.cashOut,
+      stack: p.stack,
+      net: p.stack + p.cashOut - p.buyIn,
+      rebuys: p.rebuys,
+    }));
+  return {
+    code: s.code,
+    serverNow: now,
+    phase: s.phase,
+    stopAfterHand: s.stopAfterHand,
+    settings: { ...s.settings, blindSchedule: { ...s.settings.blindSchedule, levels: s.settings.blindSchedule.levels.map((l) => ({ ...l })) } },
+    hostId: s.hostId,
+    players,
+    seats,
+    seatRequests,
+    rebuyRequests: s.rebuyRequests.slice(),
+    blinds: blindsView(s, now),
+    handCount: s.handCount,
+    nextHandAt: s.nextHandAt,
+    ledger,
+    stats: JSON.parse(JSON.stringify(s.stats)) as RoomView['stats'],
+    result: s.result ? (JSON.parse(JSON.stringify(s.result)) as RoomView['result']) : null,
+  };
+}
+
+/** The hand as seen from a seat of that hand (null = not dealt in), with the room's timers filled in. */
+export function handView(s: RoomState, viewerSeat: number | null): HandView | null {
+  const h = s.hand;
+  if (!h) return null;
+  const view = handViewFor(h.state, viewerSeat);
+  if (h.state.waiting.kind === 'action') {
+    view.actionDeadline = h.deadline;
+    view.actionTotalMs = h.totalMs;
+  }
+  if (view.ritVote) view.ritVote.deadline = h.ritDeadline ?? 0;
+  if (h.equity && s.settings.showEquity) {
+    for (const seat of view.seats) {
+      const e = h.equity.find((x) => x.seat === seat.seat);
+      if (e && !seat.folded) seat.equity = e.equity;
+    }
+  }
+  return view;
+}
+
+export function youView(s: RoomState, p: PlayerRec): YouView {
+  const h = s.hand;
+  const hs = handSeatOf(s, p.id);
+  const st = h?.state;
+  const complete = st?.waiting.kind === 'complete';
+  let mustVoteRit = false;
+  if (st && hs !== null && st.waiting.kind === 'ritVote') {
+    mustVoteRit = st.waiting.seats.includes(hs) && (st.ritVotes?.find((v) => v.seat === hs)?.agree ?? null) === null;
+  }
+  return {
+    playerId: p.id,
+    isHost: p.id === s.hostId,
+    seat: p.seat,
+    legal: st && hs !== null && !complete ? legalActionsFor(st, hs) : null,
+    mustVoteRit,
+    canShow: !!st && hs !== null && complete && s.settings.allowShowCards && canShowCards(st, hs),
+    canRabbit: !!st && hs !== null && complete && s.settings.rabbitHunt && canRabbitHunt(st),
+    canRebuy: canRebuy(s, p),
+    seatRequested: s.seatRequests.some((r) => r.playerId === p.id),
+    rebuyRequested: s.rebuyRequests.includes(p.id),
+  };
+}
+
+/** Builds views for many viewers, sharing work between them. */
+export class ViewBuilder {
+  private readonly shared: SharedView;
+  private readonly hands = new Map<number, HandView | null>();
+
+  constructor(
+    private readonly s: RoomState,
+    now: number,
+  ) {
+    this.shared = sharedView(s, now);
+  }
+
+  viewFor(p: PlayerRec): RoomView {
+    const seat = handSeatOf(this.s, p.id);
+    const key = seat ?? -1;
+    let hand = this.hands.get(key);
+    if (hand === undefined) {
+      hand = handView(this.s, seat);
+      this.hands.set(key, hand);
+    }
+    return { ...this.shared, you: youView(this.s, p), hand };
+  }
+}
