@@ -4,7 +4,9 @@ import { Fragment } from 'react';
 import { SuitIcon } from '../components/PlayingCard';
 import { usePrefs } from '../store/prefs';
 
-const TOKEN = /\b([2-9TJQKA])([cdhs])\b/g;
+/** Cards as the server writes them in log text: rank then suit symbol, e.g. "A♠" or "10♥". */
+const TOKEN = /(10|[2-9TJQKA])([♠♥♦♣])/g;
+const SUIT_OF: Record<string, Suit> = { '♠': 's', '♥': 'h', '♦': 'd', '♣': 'c' };
 
 function suitClass(suit: Suit, fourColor: boolean): string {
   if (suit === 'h') return 'text-rose-400';
@@ -30,14 +32,15 @@ export function InlineCard({ card }: { card: Card }) {
   );
 }
 
-/** Renders text, turning card codes such as "Ah" or "Td" into inline cards. */
+/** Renders text, turning cards such as "A♠" or "10♥" into inline cards. */
 export function CardText({ text }: { text: string }) {
   const parts: { card: boolean; value: string }[] = [];
   let last = 0;
   for (const match of text.matchAll(TOKEN)) {
     const index = match.index ?? 0;
     if (index > last) parts.push({ card: false, value: text.slice(last, index) });
-    parts.push({ card: true, value: match[0] });
+    const rank = match[1] === '10' ? 'T' : match[1]!;
+    parts.push({ card: true, value: `${rank}${SUIT_OF[match[2]!]}` });
     last = index + match[0].length;
   }
   if (last < text.length) parts.push({ card: false, value: text.slice(last) });
