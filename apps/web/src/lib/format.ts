@@ -6,15 +6,19 @@ const whole = new Intl.NumberFormat('en-US');
 
 /** 1,250 / 12.5K / 3.2M. Exact below 100,000 so stacks stay readable. */
 export function formatChips(amount: number, opts: { compact?: boolean } = {}): string {
-  const abs = Math.abs(amount);
-  if (opts.compact === false || abs < 100_000) return whole.format(amount);
-  if (abs < 1_000_000) return `${trim(amount / 1_000)}K`;
-  if (abs < 1_000_000_000) return `${trim(amount / 1_000_000)}M`;
-  return `${trim(amount / 1_000_000_000)}B`;
-}
-
-function trim(value: number): string {
-  return value.toFixed(value >= 100 || value <= -100 ? 0 : 1).replace(/\.0$/, '');
+  if (opts.compact === false || Math.abs(amount) < 100_000) return whole.format(amount);
+  const units: [number, string][] = [
+    [1_000, 'K'],
+    [1_000_000, 'M'],
+    [1_000_000_000, 'B'],
+  ];
+  for (const [size, suffix] of units) {
+    const value = amount / size;
+    const text = value.toFixed(Math.abs(value) >= 99.95 ? 0 : 1).replace(/\.0$/, '');
+    // 999,999 would round to "1000K": move up a unit instead.
+    if (Math.abs(Number(text)) < 1000 || suffix === 'B') return `${text}${suffix}`;
+  }
+  return whole.format(amount);
 }
 
 export function formatBB(amount: number, bigBlind: number): string {
