@@ -7,11 +7,23 @@ export type CardSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl';
 
 const WIDTH: Record<CardSize, number> = { xs: 26, sm: 34, md: 46, lg: 60, xl: 78 };
 
-const SUIT_PATH: Record<Suit, string> = {
-  h: 'M12 21s-7.5-4.6-9.6-9.4C.9 8 3 4.5 6.6 4.5c2 0 3.6 1 5.4 3 1.8-2 3.4-3 5.4-3 3.6 0 5.7 3.5 4.2 7.1C19.5 16.4 12 21 12 21z',
-  d: 'M12 2.5 20 12l-8 9.5L4 12z',
-  s: 'M12 2.5c2.6 3.6 8.5 6.6 8.5 11.1 0 2.6-2 4.4-4.3 4.4-1.3 0-2.4-.5-3.2-1.4.2 1.8.9 3.3 2.4 4.9H8.6c1.5-1.6 2.2-3.1 2.4-4.9-.8.9-1.9 1.4-3.2 1.4-2.3 0-4.3-1.8-4.3-4.4C3.5 9.1 9.4 6.1 12 2.5z',
-  c: 'M12 2.8a4.1 4.1 0 0 1 3.5 6.3 4.1 4.1 0 1 1-2.6 7.3c.2 1.8.9 3.4 2.3 5.1H8.8c1.4-1.7 2.1-3.3 2.3-5.1a4.1 4.1 0 1 1-2.6-7.3A4.1 4.1 0 0 1 12 2.8z',
+/** Each suit is drawn from a few simple filled shapes on a 24×24 grid. */
+const SUIT_PATHS: Record<Suit, string[]> = {
+  h: [
+    'M12 21.2 10.6 19.9C5.4 15.2 2 12.1 2 8.3 2 5.2 4.4 2.8 7.4 2.8c1.8 0 3.5.8 4.6 2.2 1.1-1.4 2.8-2.2 4.6-2.2 3 0 5.4 2.4 5.4 5.5 0 3.8-3.4 6.9-8.6 11.6L12 21.2z',
+  ],
+  d: ['M12 1.8 19.6 12 12 22.2 4.4 12z'],
+  s: [
+    'M12 2C10 5.4 3 9 3 13.9c0 2.8 2.1 4.6 4.5 4.6 1.8 0 3.2-.9 3.9-2.3h1.2c.7 1.4 2.1 2.3 3.9 2.3 2.4 0 4.5-1.8 4.5-4.6C21 9 14 5.4 12 2z',
+    'M11.2 15.4c-.2 2.6-1.1 4.4-2.7 6.2h7c-1.6-1.8-2.5-3.6-2.7-6.2z',
+  ],
+  c: [
+    'M12 2.6a4.4 4.4 0 1 0 0 8.8 4.4 4.4 0 1 0 0-8.8z',
+    'M6.9 9.2a4.4 4.4 0 1 0 0 8.8 4.4 4.4 0 1 0 0-8.8z',
+    'M17.1 9.2a4.4 4.4 0 1 0 0 8.8 4.4 4.4 0 1 0 0-8.8z',
+    'M9.6 9.5h4.8l.6 4.6H9z',
+    'M11.2 13c-.2 3.6-1.1 6.2-2.8 8.6h7.2c-1.7-2.4-2.6-5-2.8-8.6z',
+  ],
 };
 
 const TWO_COLOR: Record<Suit, string> = { s: '#161b22', c: '#161b22', h: '#d92d3a', d: '#d92d3a' };
@@ -29,7 +41,9 @@ const SUIT_NAME: Record<Suit, string> = { s: 'spades', h: 'hearts', d: 'diamonds
 export function SuitIcon({ suit, size, color }: { suit: Suit; size: number; color?: string }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" style={{ display: 'block' }}>
-      <path d={SUIT_PATH[suit]} fill={color ?? 'currentColor'} />
+      {SUIT_PATHS[suit].map((d) => (
+        <path key={d} d={d} fill={color ?? 'currentColor'} />
+      ))}
     </svg>
   );
 }
@@ -54,10 +68,12 @@ export function PlayingCard({ card, size = 'md', dimmed, highlight, className }:
   const base = clsx(
     'relative shrink-0 select-none overflow-hidden transition duration-200',
     dimmed && 'opacity-45 saturate-50',
-    highlight && '-translate-y-1 ring-2 ring-gold',
+    highlight && '-translate-y-1',
     className,
   );
   const style = { width, height, borderRadius: Math.max(3, width * 0.12) };
+  // The highlight ring is part of the shadow, so it is not lost under the card's own shadow.
+  const ring = highlight ? `0 0 0 2px var(--color-gold), 0 0 14px rgb(246 196 83 / 0.55), ` : '';
 
   if (!card) {
     const [hi, lo] = BACK[cardBack];
@@ -67,7 +83,7 @@ export function PlayingCard({ card, size = 'md', dimmed, highlight, className }:
         style={{
           ...style,
           background: `repeating-linear-gradient(45deg, rgb(255 255 255 / 0.1) 0 3px, transparent 3px 7px), linear-gradient(145deg, ${hi}, ${lo})`,
-          boxShadow: 'inset 0 0 0 2px rgb(255 255 255 / 0.75), 0 2px 6px rgb(0 0 0 / 0.45)',
+          boxShadow: `${ring}inset 0 0 0 2px rgb(255 255 255 / 0.75), 0 2px 6px rgb(0 0 0 / 0.45)`,
         }}
         role="img"
         aria-label="Face-down card"
@@ -86,7 +102,7 @@ export function PlayingCard({ card, size = 'md', dimmed, highlight, className }:
         ...style,
         color,
         background: 'linear-gradient(160deg, #ffffff, #e9edf2)',
-        boxShadow: '0 2px 6px rgb(0 0 0 / 0.45)',
+        boxShadow: `${ring}0 2px 6px rgb(0 0 0 / 0.45)`,
       }}
       role="img"
       aria-label={`${rank} of ${SUIT_NAME[suit]}`}
