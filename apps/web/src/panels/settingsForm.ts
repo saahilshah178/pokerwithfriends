@@ -41,8 +41,7 @@ export function validateSettings(d: RoomSettings): SettingsErrors {
   checkInt(e, 'timeChipSec', d.timeChipSec, L.timeChipSec.min, L.timeChipSec.max);
   checkInt(e, 'awayAfterTimeouts', d.awayAfterTimeouts, L.awayAfterTimeouts.min, L.awayAfterTimeouts.max);
   checkInt(e, 'nextHandDelaySec', d.nextHandDelaySec, L.nextHandDelaySec.min, L.nextHandDelaySec.max);
-  checkInt(e, 'rebuyAmount', d.rebuyAmount, L.rebuyAmount.min, L.rebuyAmount.max);
-  checkInt(e, 'maxRebuys', d.maxRebuys, L.maxRebuys.min, L.maxRebuys.max);
+  if (d.rebuy === 'host') checkInt(e, 'rebuyAmount', d.rebuyAmount, L.rebuyAmount.min, L.rebuyAmount.max);
   checkInt(e, 'sevenDeuceBounty', d.sevenDeuceBounty, L.sevenDeuceBounty.min, L.sevenDeuceBounty.max);
   if (!Number.isFinite(d.chipValue)) e.chipValue = 'Enter a number (0 for play money).';
   else if (d.chipValue < L.chipValue.min || d.chipValue > L.chipValue.max) {

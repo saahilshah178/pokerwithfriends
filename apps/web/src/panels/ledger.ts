@@ -81,7 +81,7 @@ function csvCell(value: string | number): string {
 
 export function ledgerCsv(rows: LedgerRow[], settings: RoomSettings): string {
   const money = settings.chipValue > 0;
-  const header = ['Player', 'Buy-in', 'Cash-out', 'Stack', 'Net', 'Rebuys'];
+  const header = ['Player', 'Buy-in', 'Cash-out', 'Stack', 'Net', 'Restocks'];
   if (money) header.push(`Net (${settings.currency})`);
   const lines = [header.map(csvCell).join(',')];
   for (const r of sortLedger(rows)) {

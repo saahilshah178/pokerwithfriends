@@ -219,31 +219,16 @@ function SettingsDialog({ view, onClose }: { view: RoomView; onClose: () => void
               value={draft.rebuy}
               onChange={(v) => set('rebuy', v)}
               options={[
-                { value: 'off', label: 'Off' },
-                { value: 'approval', label: 'Ask the host' },
-                { value: 'auto', label: 'Automatic' },
+                { value: 'off', label: 'Off (elimination game)' },
+                { value: 'host', label: 'Host restocks' },
               ]}
             />
-            <p className="mt-1 text-xs text-faint">
-              {draft.rebuy === 'off'
-                ? 'Elimination game: busted players are out.'
-                : draft.rebuy === 'approval'
-                  ? 'Busted players can ask you for more chips.'
-                  : 'Busted players can rebuy whenever they like.'}
-            </p>
+            <p className="mt-1 text-xs text-faint">Busted players wait until the host restocks them.</p>
           </div>
-          {draft.rebuy !== 'off' && (
+          {draft.rebuy === 'host' && (
             <Grid className="mt-3">
-              <Field label="Chips per rebuy" htmlFor="set-rebuyAmount" error={errors.rebuyAmount}>
+              <Field label="Chips per restock" htmlFor="set-rebuyAmount" error={errors.rebuyAmount}>
                 <NumberInput {...num('rebuyAmount', { suffix: 'chips' })} />
-              </Field>
-              <Field
-                label="Rebuys per player"
-                htmlFor="set-maxRebuys"
-                error={errors.maxRebuys}
-                help={draft.maxRebuys === 0 ? 'Unlimited.' : '0 = unlimited.'}
-              >
-                <NumberInput {...num('maxRebuys')} />
               </Field>
             </Grid>
           )}
@@ -289,6 +274,23 @@ function SettingsDialog({ view, onClose }: { view: RoomView; onClose: () => void
               <NumberInput {...num('sevenDeuceBounty', { suffix: 'chips' })} />
             </Field>
           </Grid>
+        </Section>
+
+        <Section title="Stats and history">
+          <div className="divide-y divide-line/60">
+            <Toggle
+              label="Player stats"
+              help="Track VPIP, PFR and other numbers, shown in the Stats tab."
+              checked={draft.stats}
+              onChange={(v) => set('stats', v)}
+            />
+            <Toggle
+              label="Hand history"
+              help="Keep finished hands so players can replay them."
+              checked={draft.handHistory}
+              onChange={(v) => set('handHistory', v)}
+            />
+          </div>
         </Section>
 
         <Section title="Chat and money">

@@ -20,15 +20,23 @@ export function HandReplayModal() {
   const closeModal = useUI((s) => s.closeModal);
   const record = useRoom((s) => (n !== null ? s.handRecords[n] : undefined));
   const status = useRoom((s) => s.status);
+  const historyOn = useRoom((s) => s.view?.settings.handHistory ?? true);
   const [timedOut, setTimedOut] = useState(false);
 
+  // The host turned hand history off: close the replay.
   useEffect(() => {
-    if (n === null || record) return;
+    if (!historyOn) closeModal();
+  }, [historyOn, closeModal]);
+
+  useEffect(() => {
+    if (n === null || record || !historyOn) return;
     setTimedOut(false);
     sendQuietly({ type: 'getHand', n });
     const id = window.setTimeout(() => setTimedOut(true), 8000);
     return () => window.clearTimeout(id);
-  }, [n, record, status]);
+  }, [n, record, status, historyOn]);
+
+  if (!historyOn) return null;
 
   return (
     <Modal title={n !== null ? `Hand #${n}` : 'Hand replay'} onClose={closeModal} size="xl">
