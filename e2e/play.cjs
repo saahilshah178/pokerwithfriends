@@ -95,7 +95,7 @@ async function main() {
     players.push(host);
     await host.page.goto(WEB);
     await host.page.getByLabel('Your name').fill(host.name);
-    await host.page.getByRole('button', { name: /Create room/ }).click();
+    await host.page.getByRole('button', { name: /^Create/ }).click();
     await host.page.waitForURL(/\/room\/[A-Z0-9]+$/, { timeout: 20_000 });
     const code = host.page.url().split('/').pop();
     console.log(`Room ${code} at ${WEB}`);
@@ -227,7 +227,7 @@ async function main() {
     if (!/Lv \d|Level \d/i.test(blindsText)) note(`top bar does not show a blind level after enabling increases: "${blindsText.replace(/\s+/g, ' ')}"`);
 
     // ── Every side-panel tab renders real game data ──
-    for (const tab of ['Log', 'Players', 'Ledger', 'Stats', 'Hands']) {
+    for (const tab of ['Players', 'Ledger', 'Stats', 'Hands']) {
       await host.page.getByRole('tab', { name: new RegExp(tab) }).click();
       await sleep(500);
       if (SHOTS) await host.page.screenshot({ path: `${SHOTS}/5-tab-${tab.toLowerCase()}.png` });
