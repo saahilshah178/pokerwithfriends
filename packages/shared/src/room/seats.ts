@@ -10,6 +10,8 @@ export function sitPlayer(c: Ctx, p: PlayerRec, seat: number): void {
   p.leaving = null;
   p.timeouts = 0;
   if (!p.boughtIn) {
+    // A new entrant: everyone already eliminated finishes one place lower.
+    for (const q of s.players) if (q.place !== null) q.place += 1;
     p.boughtIn = true;
     p.stack = s.settings.startingStack;
     p.buyIn += s.settings.startingStack;

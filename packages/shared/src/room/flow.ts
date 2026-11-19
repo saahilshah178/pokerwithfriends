@@ -396,17 +396,58 @@ function botAct(c: Ctx, p: PlayerRec, seat: number): boolean {
 
 // ───────── Dealing ─────────
 
+/** Big blind seat of a hand with these (sorted) seats and button. */
+function bigBlindSeat(seats: number[], button: number): number {
+  const i = seats.indexOf(button);
+  return seats[(i + (seats.length === 2 ? 1 : 2)) % seats.length]!;
+}
+
+/**
+ * Who is dealt in and where the button goes. The button moves to the next
+ * dealt-in seat. A player who was not dealt into the previous hand (new, back
+ * from away, rebought late) waits until the big blind reaches their seat, so
+ * nobody can skip the big blind by sitting out and nobody else pays it twice
+ * in a row because of them. Heads-up, last hand's big blind does not post it
+ * again.
+ */
+function seatingFor(c: Ctx, eligible: PlayerRec[]): { players: PlayerRec[]; button: number } {
+  const s = c.s;
+  const prev = s.hand?.state ?? null;
+  const sorted = (ps: PlayerRec[]) => ps.map((p) => p.seat!).sort((a, b) => a - b);
+  if (s.buttonSeat === null || prev === null) {
+    const seats = sorted(eligible);
+    return { players: eligible, button: seats[c.deps.randomInt(seats.length)] ?? seats[0]! };
+  }
+  const prevButton = s.buttonSeat;
+  const wasDealt = new Set(prev.seats.map((x) => x.playerId));
+  let dealt = eligible.filter((p) => wasDealt.has(p.id));
+  // Nobody waits when that would leave fewer than two players, or only away ones, in the hand.
+  if (dealt.length < 2 || dealt.every((p) => p.away)) dealt = eligible;
+  const waiting = eligible.filter((p) => !dealt.includes(p));
+  let seats = sorted(dealt);
+  let button = seats.find((x) => x > prevButton) ?? seats[0]!;
+  // The first waiting player clockwise from the button whose seat the big blind reaches now comes in.
+  const fromButton = (seat: number) => (seat - button + s.settings.maxSeats) % s.settings.maxSeats;
+  for (const w of [...waiting].sort((a, b) => fromButton(a.seat!) - fromButton(b.seat!))) {
+    const trial = sorted([...dealt, w]);
+    if (bigBlindSeat(trial, button) === w.seat) {
+      dealt = [...dealt, w];
+      seats = trial;
+      break;
+    }
+  }
+  if (seats.length === 2) {
+    const prevBb = prev.seats.find((x) => x.seat === prev.bbSeat)?.playerId;
+    const bb = bigBlindSeat(seats, button);
+    if (dealt.find((p) => p.seat === bb)?.id === prevBb) button = bb;
+  }
+  return { players: eligible.filter((p) => dealt.includes(p)), button };
+}
+
 export function deal(c: Ctx): void {
   const s = c.s;
   levelUpIfDue(c);
-  const players = eligiblePlayers(s);
-  const seats = players.map((p) => p.seat!);
-  let button: number;
-  if (s.buttonSeat === null) button = seats[c.deps.randomInt(seats.length)] ?? seats[0]!;
-  else {
-    const prev = s.buttonSeat;
-    button = seats.find((x) => x > prev) ?? seats[0]!;
-  }
+  const { players, button } = seatingFor(c, eligiblePlayers(s));
   const lvl = levelBlinds(s.settings, s.blinds.level);
   const n = s.handCount + 1;
   const { state, events } = startHand({
