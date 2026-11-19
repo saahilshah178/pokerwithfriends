@@ -122,12 +122,12 @@ async function main() {
 
     // ── Host adds bots from an empty seat ──
     for (let i = 0; i < BOTS; i++) {
-      const seat = host.page.getByRole('button', { name: new RegExp(`Sit in seat ${PLAYERS + i + 1}$`) });
-      await seat.click({ timeout: 5000 });
-      const addBot = host.page.getByRole('button', { name: /medium/i }).first();
-      if (await addBot.isVisible().catch(() => false)) await addBot.click();
-      else note('host did not get an "add bot" choice on an empty seat');
+      await host.page.getByRole('button', { name: /^Bot$/ }).first().click({ timeout: 5000 });
+      await host.page.getByRole('menuitem', { name: /^medium$/i }).first().click({ timeout: 5000 });
+      await sleep(400);
     }
+    const botSeated = await host.page.getByText(/Bot/).count();
+    if (BOTS > 0 && botSeated === 0) note('no bot appeared at the table');
 
     if (SHOTS) await host.page.screenshot({ path: `${SHOTS}/1-lobby.png` });
 
