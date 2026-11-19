@@ -18,13 +18,14 @@ interface Options {
   empty: boolean;
   home: boolean;
   chatMode: 'everyone' | 'seated' | 'off';
+  whispers: boolean;
   /** Stats and hand history on. */
   extras: boolean;
 }
 
 /**
  * Query parameters make every state reachable by URL (handy for screenshots):
- * ?viewer=guest&extras=0&chip=1&empty=1&home=1&chat=off&tab=ledger&modal=replay&hand=7&panel=0
+ * ?viewer=guest&extras=0&chip=1&empty=1&home=1&chat=off&whispers=0&tab=ledger&modal=replay&hand=7&panel=0
  */
 function readQuery(): Options & { tab: PanelTab | null; modal: ModalName | null; hand: number | null; panel: boolean } {
   const q = new URLSearchParams(window.location.search);
@@ -35,6 +36,7 @@ function readQuery(): Options & { tab: PanelTab | null; modal: ModalName | null;
     home: q.get('home') === '1',
     extras: q.get('extras') !== '0',
     chatMode: q.get('chat') === 'off' ? 'off' : q.get('chat') === 'seated' ? 'seated' : 'everyone',
+    whispers: q.get('whispers') !== '0',
     tab: (q.get('tab') as PanelTab | null) ?? null,
     modal: (q.get('modal') as ModalName | null) ?? null,
     hand: q.get('hand') ? Number(q.get('hand')) : null,
@@ -45,7 +47,7 @@ function readQuery(): Options & { tab: PanelTab | null; modal: ModalName | null;
 function loadFixtures(o: Options): void {
   const empty = o.empty;
   const view = makeView({ viewer: o.viewer, chipValue: o.chipValue ? 0.01 : 0, empty, extras: o.extras });
-  view.settings = { ...view.settings, chat: o.chatMode };
+  view.settings = { ...view.settings, chat: o.chatMode, whispers: o.whispers };
   useRoom.setState({
     code: 'K7QX4M',
     // 'idle' keeps background requests (getHands, getHand) from being sent.
@@ -92,7 +94,27 @@ export default function DevPanels() {
         t: Date.now(),
         playerId: mine ? me : other.id,
         name: mine ? 'You' : other.name,
+        to: null,
         text: mine ? 'Testing, one two.' : `Message number ${(last?.id ?? 0) + 1}. Nice hand!`,
+      },
+    });
+  };
+
+  const addWhisper = () => {
+    const s = useRoom.getState();
+    const me = s.view?.you.playerId ?? 'p-alice';
+    const other = fixturePlayers.find((p) => p.id !== me && !p.isBot)!;
+    const mine = s.view?.players.find((p) => p.id === me);
+    const last = s.chat[s.chat.length - 1];
+    s.receive({
+      type: 'chat',
+      message: {
+        id: (last?.id ?? 0) + 1,
+        t: Date.now(),
+        playerId: other.id,
+        name: other.name,
+        to: { playerId: me, name: mine?.name ?? 'You' },
+        text: 'Quick question, just between us.',
       },
     });
   };
@@ -140,6 +162,9 @@ export default function DevPanels() {
                   Chat: {m}
                 </Chip>
               ))}
+              <Chip on={!opts.whispers} onClick={() => set({ whispers: !opts.whispers })}>
+                Whispers off
+              </Chip>
             </Group>
 
             <Group title="Side panel">
@@ -156,6 +181,7 @@ export default function DevPanels() {
             <Group title="Simulate">
               <Chip onClick={() => addChat(false)}>Incoming chat</Chip>
               <Chip onClick={() => addChat(true)}>Own chat</Chip>
+              <Chip onClick={() => addWhisper()}>Incoming whisper</Chip>
               <Chip onClick={() => useUI.getState().focusPlayer('p-frank')}>Click seat (Franklin)</Chip>
               <Chip onClick={() => useUI.getState().focusPlayer('bot-1')}>Click seat (bot)</Chip>
               <Chip onClick={() => useRoom.getState().toast('Example toast', 'success')}>Toast</Chip>

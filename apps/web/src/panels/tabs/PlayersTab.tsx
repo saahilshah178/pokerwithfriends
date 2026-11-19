@@ -8,6 +8,7 @@ import {
   Coffee,
   Crown,
   Hourglass,
+  Lock,
   RefreshCw,
   Plus,
   Shuffle,
@@ -24,6 +25,7 @@ import { formatChips } from '../../lib/format';
 import { cleanName } from '../../lib/identity';
 import { playerById, useRoom } from '../../store/room';
 import { useUI } from '../../store/ui';
+import { canWhisper } from '../whisper';
 import { Avatar, ConfirmButton, NumberInput, SectionTitle, Segmented } from '../ui';
 
 export function PlayersTab() {
@@ -183,6 +185,7 @@ function PlayerRow({
   const isMe = p.id === view.you.playerId;
   const seatedRow = p.seat !== null;
   const canExpand = isHost && (seatedRow || (!isMe && !p.isBot));
+  const showWhisper = !isMe && !p.isBot && canWhisper(view);
   const canRestock =
     isHost && seatedRow && p.stack === 0 && p.status === 'busted' && view.settings.rebuy === 'host' && view.phase !== 'ended';
 
@@ -263,6 +266,20 @@ function PlayerRow({
           <span className={clsx('chips shrink-0 text-right text-sm', p.stack === 0 ? 'text-faint' : 'text-ink')}>
             {formatChips(p.stack)}
           </span>
+        )}
+        {showWhisper && (
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm shrink-0"
+            aria-label={`Whisper to ${p.name}`}
+            title={`Send ${p.name} a private message`}
+            onClick={(e) => {
+              e.stopPropagation();
+              useUI.getState().whisper(p.id);
+            }}
+          >
+            <Lock size={12} /> <span className={clsx(canRestock && 'sr-only')}>Whisper</span>
+          </button>
         )}
         {canRestock && (
           <button
