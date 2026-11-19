@@ -132,7 +132,8 @@ export const useRoom = create<RoomStore>((set, get) => ({
         set({
           view: message.view,
           clockOffset: message.view.serverNow - Date.now(),
-          log: mergeLog(get().log, message.log),
+          // A new game wipes the server's log and history, so drop ours too.
+          log: newGame ? message.log.slice(-MAX_LOG) : mergeLog(get().log, message.log),
           ...(newGame ? { hands: [], handsMore: true, handRecords: {}, fullLog: null } : {}),
         });
         for (const event of message.events) {

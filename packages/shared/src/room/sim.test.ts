@@ -338,7 +338,8 @@ describe('long seeded simulation', () => {
     for (const k of ['phase:lobby', 'phase:running', 'phase:paused', 'phase:ended', 'stage:ritVote', 'stage:runout', 'stage:showdown', 'twice']) {
       expect(seen.has(k), k).toBe(true);
     }
-  });
+    // Real bot decisions (Monte Carlo equity) make this much slower than the default timeout allows.
+  }, 120_000);
 });
 
 describe('harness self-checks', () => {

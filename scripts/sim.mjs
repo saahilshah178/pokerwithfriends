@@ -217,6 +217,8 @@ async function main() {
     clients[1].send({ type: 'host', cmd: 'start' });
     await sleep(300);
     if (clients[1].view.phase !== 'lobby') fail('a non-host started the game');
+    if (!clients[1].errors.some((error) => error.code === 'not_host')) fail('a non-host command was not refused with not_host');
+    clients[1].errors = [];
   }
 
   host.send({ type: 'host', cmd: 'start' });
@@ -255,6 +257,11 @@ async function main() {
   for (const message of new Set(unexpected)) fail(`unexpected server error → ${message}`);
 
   const tolerated = clients.reduce((total, client) => total + client.errors.length, 0) - unexpected.length;
+  const byKind = {};
+  for (const client of clients) {
+    for (const error of client.errors) byKind[`${error.code}: ${error.message}`] = (byKind[`${error.code}: ${error.message}`] ?? 0) + 1;
+  }
+  if (args.verbose) console.log('Server errors seen:', byKind);
   console.log(
     `Played ${host.view.handCount} hands, phase ${host.view.phase}, level ${host.view.blinds.level} (${host.view.blinds.sb}/${host.view.blinds.bb}), tolerated race errors: ${tolerated}`,
   );
