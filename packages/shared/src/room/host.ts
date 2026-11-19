@@ -3,10 +3,10 @@ import { shuffleInPlace } from '../engine';
 import { BOT_NAMES } from '../bots';
 import type { BotLevel } from '../protocol';
 import { applySettingsPatch, SETTINGS_LIMITS } from '../settings';
-import { MAX_BLIND_LEVEL, MAX_STACK } from './constants';
-import { blindsText, cleanName, describeSettingsChanges, fmtChips, uniqueName } from './format';
-import { endGame, resetBlindProgress } from './flow';
-import { applyStack, canRebuy, dropIfGone, grantRebuy, rebuyAllowed, sitPlayer, standPlayer } from './seats';
+import { MAX_BLIND_LEVEL, MAX_STACK, NOTICE_MAX_CHANGES } from './constants';
+import { cleanName, describeSettingsChanges, uniqueName } from './format';
+import { endGame, resetBlindProgress, settleEliminations } from './flow';
+import { applyStack, dropIfGone, restock, restockRefusal, sitPlayer, standPlayer } from './seats';
 import {
   emptyBlindProgress,
   findPlayer,
@@ -44,7 +44,6 @@ export function handleHostCommand(c: Ctx, connId: string, p: PlayerRec, m: Msg):
       if (seatedPlayers(s).filter((q) => q.stack > 0).length < 2) return notAllowed('At least two seated players with chips are needed');
       s.phase = 'running';
       s.result = null;
-      c.log('host', 'The host started the game');
       c.touch();
       return;
     }
@@ -53,14 +52,14 @@ export function handleHostCommand(c: Ctx, connId: string, p: PlayerRec, m: Msg):
       if (s.phase !== 'running') return notAllowed('The game is not running');
       s.phase = 'paused';
       s.stopAfterHand = false;
-      c.log('host', handLive(s) ? 'The host paused the game (the current hand will finish)' : 'The host paused the game');
+      c.notice(handLive(s) ? 'The host paused the game (the current hand will finish)' : 'The host paused the game');
       c.touch();
       return;
 
     case 'resume':
       if (s.phase !== 'paused') return notAllowed('The game is not paused');
       s.phase = 'running';
-      c.log('host', 'The host resumed the game');
+      c.notice('The host resumed the game');
       c.touch();
       return;
 
@@ -69,7 +68,6 @@ export function handleHostCommand(c: Ctx, connId: string, p: PlayerRec, m: Msg):
       if (!m.value) {
         if (s.stopAfterHand) {
           s.stopAfterHand = false;
-          c.log('host', 'The host cancelled the pause after this hand');
           c.touch();
         }
         return;
@@ -77,10 +75,10 @@ export function handleHostCommand(c: Ctx, connId: string, p: PlayerRec, m: Msg):
       if (s.phase !== 'running') return notAllowed('The game is not running');
       if (!handLive(s)) {
         s.phase = 'paused';
-        c.log('host', 'The host paused the game');
+        c.notice('The host paused the game');
       } else {
         s.stopAfterHand = true;
-        c.log('host', 'The host will pause the game after this hand');
+        c.notice('The host will pause the game after this hand');
       }
       c.touch();
       return;
@@ -91,12 +89,12 @@ export function handleHostCommand(c: Ctx, connId: string, p: PlayerRec, m: Msg):
       if (handLive(s)) {
         if (!s.endAfterHand) {
           s.endAfterHand = true;
-          c.log('host', 'The host will end the game after this hand');
+          c.notice('The host will end the game after this hand');
           c.touch();
         }
         return;
       }
-      c.log('host', 'The host ended the game');
+      c.notice('The host ended the game');
       endGame(c);
       return;
 
@@ -113,7 +111,6 @@ export function handleHostCommand(c: Ctx, connId: string, p: PlayerRec, m: Msg):
       if (!t || t.seat !== null || playerAtSeat(s, req.seat) || req.seat >= s.settings.maxSeats || s.phase === 'ended') {
         return notAllowed('That seat is no longer available');
       }
-      c.log('host', `The host let ${t.name} sit down`);
       sitPlayer(c, t, req.seat);
       return;
     }
@@ -122,28 +119,16 @@ export function handleHostCommand(c: Ctx, connId: string, p: PlayerRec, m: Msg):
       const req = s.seatRequests.find((r) => r.playerId === m.playerId);
       if (!req) return notAllowed('No such seat request');
       s.seatRequests = s.seatRequests.filter((r) => r !== req);
-      c.log('host', `The host declined ${findPlayer(s, req.playerId)?.name ?? 'a player'}'s seat request`);
       c.touch();
       return;
     }
 
-    case 'approveRebuy': {
-      if (typeof m.playerId !== 'string' || !s.rebuyRequests.includes(m.playerId)) return notAllowed('No such rebuy request');
-      s.rebuyRequests = s.rebuyRequests.filter((id) => id !== m.playerId);
-      c.touch();
-      const t = findPlayer(s, m.playerId);
-      if (!t || !canRebuy(s, t)) return notAllowed('That player cannot rebuy now');
-      c.log('host', `The host approved ${t.name}'s rebuy`);
-      grantRebuy(c, t);
-      return;
-    }
-
-    case 'denyRebuy': {
-      if (typeof m.playerId !== 'string' || !s.rebuyRequests.includes(m.playerId)) return notAllowed('No such rebuy request');
-      s.rebuyRequests = s.rebuyRequests.filter((id) => id !== m.playerId);
-      const t = findPlayer(s, m.playerId);
-      c.log('host', `The host declined ${t?.name ?? 'a player'}'s rebuy`);
-      c.touch();
+    case 'restock': {
+      const t = target();
+      if (!t) return;
+      const refusal = restockRefusal(s, t);
+      if (refusal) return notAllowed(refusal);
+      restock(c, t);
       return;
     }
 
@@ -151,7 +136,7 @@ export function handleHostCommand(c: Ctx, connId: string, p: PlayerRec, m: Msg):
       const t = target();
       if (!t) return;
       if (t.seat === null) return notAllowed('That player is not seated');
-      c.log('host', `The host removed ${t.name} from the table${inLiveHand(s, t.id) ? ' (after this hand)' : ''}`);
+      c.notice(`The host removed ${t.name} from the table${inLiveHand(s, t.id) ? ' (after this hand)' : ''}`);
       standPlayer(c, t, true);
       return;
     }
@@ -164,11 +149,9 @@ export function handleHostCommand(c: Ctx, connId: string, p: PlayerRec, m: Msg):
       if (!t.boughtIn) return notAllowed('That player has not bought in');
       if (inLiveHand(s, t.id)) {
         t.pendingStack = m.stack;
-        c.log('host', `The host will set ${t.name}'s stack to ${fmtChips(m.stack)} after this hand`);
         c.touch();
         return;
       }
-      c.log('host', `The host set ${t.name}'s stack to ${fmtChips(m.stack)}`);
       applyStack(c, t, m.stack);
       return;
     }
@@ -181,7 +164,6 @@ export function handleHostCommand(c: Ctx, connId: string, p: PlayerRec, m: Msg):
       t.timeouts = 0;
       if (t.away === m.away) return;
       t.away = m.away;
-      c.log('host', m.away ? `The host marked ${t.name} as away` : `The host marked ${t.name} as back`);
       c.touch();
       return;
     }
@@ -191,7 +173,6 @@ export function handleHostCommand(c: Ctx, connId: string, p: PlayerRec, m: Msg):
       if (!t) return;
       if (!isInt(m.count) || m.count < 0 || m.count > SETTINGS_LIMITS.timeChips.max) return bad('Invalid time chip count');
       t.timeChips = m.count;
-      c.log('host', `The host gave ${t.name} ${m.count} time chip${m.count === 1 ? '' : 's'}`);
       c.touch();
       return;
     }
@@ -205,7 +186,6 @@ export function handleHostCommand(c: Ctx, connId: string, p: PlayerRec, m: Msg):
       if (t.seat === m.seat) return;
       if (playerAtSeat(s, m.seat)) return c.error(connId, 'seat_taken', 'That seat is taken');
       const seat = m.seat;
-      c.log('host', `The host moved ${t.name} from seat ${t.seat + 1} to seat ${seat + 1}`);
       t.seat = seat;
       s.seatRequests = s.seatRequests.filter((r) => r.seat !== seat);
       c.touch();
@@ -220,7 +200,6 @@ export function handleHostCommand(c: Ctx, connId: string, p: PlayerRec, m: Msg):
       seated.forEach((q, i) => (q.seat = seats[i]!));
       const taken = new Set(seated.map((q) => q.seat));
       s.seatRequests = s.seatRequests.filter((r) => !taken.has(r.seat));
-      c.log('host', 'The host shuffled the seats');
       c.touch();
       return;
     }
@@ -232,7 +211,7 @@ export function handleHostCommand(c: Ctx, connId: string, p: PlayerRec, m: Msg):
       if (t.id === s.hostId) return;
       const old = p;
       s.hostId = t.id;
-      c.log('host', `${old.name} made ${t.name} the host`);
+      c.notice(`${t.name} is now the host`);
       c.touch();
       dropIfGone(c, old);
       return;
@@ -246,7 +225,6 @@ export function handleHostCommand(c: Ctx, connId: string, p: PlayerRec, m: Msg):
       resetBlindProgress(c, m.level - 1);
       const lvl = levelBlinds(s.settings, m.level - 1);
       c.event({ t: 'blindsUp', level: m.level, sb: lvl.sb, bb: lvl.bb, ante: lvl.ante });
-      c.log('host', `The host set the blinds to level ${m.level}: ${blindsText(lvl.sb, lvl.bb, lvl.ante)}${handLive(s) ? ' from the next hand' : ''}`);
       return;
     }
 
@@ -272,10 +250,6 @@ function updateSettings(c: Ctx, connId: string, m: Msg): void {
   if (changes.length === 0) return;
   s.settings = next;
   s.seatRequests = s.seatRequests.filter((r) => r.seat < next.maxSeats);
-  s.rebuyRequests = s.rebuyRequests.filter((id) => {
-    const q = findPlayer(s, id);
-    return !!q && rebuyAllowed(s, q);
-  });
 
   // Before the first hand, the host can still set up the table for everyone who has sat down.
   if (s.phase === 'lobby' && s.handCount === 0 && s.hand === null) {
@@ -294,8 +268,13 @@ function updateSettings(c: Ctx, connId: string, m: Msg): void {
   if (baseChanged && inGame) resetBlindProgress(c, 0);
   else if (next.blindSchedule.mode !== before.blindSchedule.mode) resetBlindProgress(c, s.blinds.level);
 
-  c.log('host', `The host changed ${changes.join(', ')}`);
+  const listed = changes.slice(0, NOTICE_MAX_CHANGES);
+  const more = changes.length - listed.length;
+  c.notice(`The host changed ${listed.join(', ')}${more > 0 ? ` and ${more} more setting${more === 1 ? '' : 's'}` : ''}`);
   c.touch();
+
+  // Back to an elimination game: busted players get their places, and the game may be over.
+  if (next.rebuy === 'off' && before.rebuy !== 'off' && inGame) settleEliminations(c);
 }
 
 function addBot(c: Ctx, connId: string, m: Msg): void {
@@ -324,7 +303,6 @@ function addBot(c: Ctx, connId: string, m: Msg): void {
   bot.isBot = true;
   bot.botLevel = m.level as BotLevel;
   s.players.push(bot);
-  c.log('host', `The host added ${name} (${bot.botLevel} bot)`);
   sitPlayer(c, bot, seat);
 }
 
@@ -358,12 +336,11 @@ function newGame(c: Ctx): void {
   s.buttonSeat = null;
   s.blinds = emptyBlindProgress();
   s.result = null;
-  s.rebuyRequests = [];
   s.stopAfterHand = false;
   s.endAfterHand = false;
   s.nextHandAt = null;
+  s.dealNotBefore = 0;
   s.phase = 'lobby';
   c.resetHistory();
-  c.log('host', 'The host started a new game');
   c.touch();
 }

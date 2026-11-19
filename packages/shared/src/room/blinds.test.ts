@@ -42,7 +42,7 @@ describe('blind schedules', () => {
     const up = ev.findIndex((e) => e.t === 'blindsUp');
     expect(ev[up]).toEqual({ t: 'blindsUp', level: 2, sb: 20, bb: 40, ante: 0 });
     expect(ev[up + 1]).toEqual({ t: 'handStart', n: 3 });
-    expect(h.state.log.some((e) => e.kind === 'blinds' && e.text === 'Blinds are up: level 2, 20/40')).toBe(true);
+    expect(ev.some((e) => e.t === 'notice')).toBe(false);
   });
 
   it("'orbits': an orbit is as many hands as players dealt in when it began", () => {
@@ -134,7 +134,7 @@ describe('blind schedules', () => {
     h.host({ cmd: 'updateSettings', patch: { smallBlind: 25, bigBlind: 50 } });
     expect(h.view('h').blinds).toMatchObject({ level: 1, sb: 25, bb: 50 });
     expect(h.view('h').hand!.bb).toBe(80);
-    expect(h.last('h', 'state')!.log.at(-1)!.text).toBe('The host changed small blind 10 → 25, big blind 20 → 50');
+    expect(h.last('h', 'state')!.events).toContainEqual({ t: 'notice', text: 'The host changed small blind 10 → 25, big blind 20 → 50' });
     playHands(h, conns, 1);
     dealNext(h);
     expect(h.view('h').hand).toMatchObject({ sb: 25, bb: 50 });

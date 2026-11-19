@@ -3,7 +3,7 @@ import { seededRandomInt, startHand, stackedDeck, type StoredHandRecord } from '
 import type { RoomSettings } from '../protocol';
 import { botContext } from './flow';
 import { restoreRoom } from './index';
-import { HOST_TOKEN, Harness, actorConn, hiddenInRecord, leakedInRecordMessage, scanForLeaks } from './testkit';
+import { HOST_TOKEN, Harness, actorConn, hiddenInRecord, leakedInRecordMessage, restockBusted, scanForLeaks } from './testkit';
 import type { Outgoing } from './types';
 
 describe('bot context', () => {
@@ -45,7 +45,7 @@ describe('bot context', () => {
 
 describe('bots', () => {
   it('a table of bots plus scripted humans plays many hands to completion', () => {
-    const h = new Harness({ seed: 7, settings: { turnTimeSec: 15, nextHandDelaySec: 2, runItTwice: 'ask', sevenDeuceBounty: 20, rebuy: 'auto' } });
+    const h = new Harness({ seed: 7, settings: { turnTimeSec: 15, nextHandDelaySec: 2, runItTwice: 'ask', sevenDeuceBounty: 20, rebuy: 'host' } });
     h.connect('h', HOST_TOKEN, 'Host');
     h.connect('p1', 'token-p1-xyz', 'P1');
     h.send('h', { type: 'sit', seat: 0 });
@@ -67,8 +67,9 @@ describe('bots', () => {
       for (const x of ['h', 'p1']) {
         const you = h.view(x).you;
         if (you.mustVoteRit) h.send(x, { type: 'ritVote', agree: rnd(2) === 0 });
-        if (you.canRebuy && !you.rebuyRequested) h.send(x, { type: 'rebuy' });
       }
+      // The host restocks anyone who busted, bots included (nobody rebuys by themselves).
+      restockBusted(h);
       const next = h.room.nextAlarmAt();
       if (next === null) throw new Error('stalled');
       h.now = Math.max(h.now, next);
@@ -79,7 +80,10 @@ describe('bots', () => {
     expect(bots).toHaveLength(5);
     // Bots never use time chips or time out.
     expect(bots.every((b) => b.timeChips === h.state.settings.timeChips && b.timeouts === 0 && !b.away)).toBe(true);
-    expect(h.state.log.some((e) => /Bot (folds|checks|calls|bets|raises)/.test(e.text))).toBe(true);
+    // Bots really played (and were restocked when they busted).
+    for (const b of bots) expect(h.state.stats[b.id]!.hands).toBeGreaterThan(0);
+    expect(bots.some((b) => h.state.stats[b.id]!.calls + h.state.stats[b.id]!.bets + h.state.stats[b.id]!.raises > 0)).toBe(true);
+    expect(h.state.players.some((p) => p.rebuys > 0)).toBe(true);
   });
 });
 
@@ -94,7 +98,8 @@ function randomPatch(rnd: (n: number) => number): Partial<RoomSettings> {
     () => ({ smallBlind: 5 + rnd(20), bigBlind: 20 + rnd(40) }),
     () => ({ ante: [0, 0, 5, 15][rnd(4)]!, anteType: rnd(2) ? 'classic' : 'bigBlind' }),
     () => ({ runItTwice: (['off', 'ask', 'always'] as const)[rnd(3)]! }),
-    () => ({ rebuy: (['off', 'approval', 'auto'] as const)[rnd(3)]!, maxRebuys: rnd(3) }),
+    () => ({ rebuy: (['off', 'host'] as const)[rnd(2)]!, rebuyAmount: 100 + rnd(2000) }),
+    () => ({ stats: rnd(2) === 0, handHistory: rnd(3) !== 0 }),
     () => ({ blindSchedule: { mode: (['off', 'hands', 'orbits', 'minutes'] as const)[rnd(4)]!, interval: 1 + rnd(3), multiplier: 1.5, levels: [] } }),
     () => ({ sevenDeuceBounty: rnd(2) * 25, autoMuck: rnd(2) === 0, showEquity: rnd(2) === 0 }),
     () => ({ dealAwayPlayers: rnd(2) === 0, awayAfterTimeouts: rnd(3) }),
@@ -170,7 +175,6 @@ function simulateRoom(seed: number, targetHands: number, seen: Set<string>): { c
     if (roll < 76 && c) {
       const you = h.view(c).you;
       if (you.mustVoteRit) h.send(c, { type: 'ritVote', agree: rnd(2) === 0 });
-      else if (you.canRebuy && !you.rebuyRequested) h.send(c, { type: 'rebuy' });
       else if (you.canShow && rnd(2) === 0) h.send(c, { type: 'show', cards: (['both', 0, 1] as const)[rnd(3)] });
       else if (you.canRabbit) h.send(c, { type: 'rabbit' });
       else if (you.seat === null) h.send(c, { type: 'sit', seat: rnd(10) });
@@ -195,7 +199,7 @@ function simulateRoom(seed: number, targetHands: number, seen: Set<string>): { c
         const n = 1 + rnd(Math.max(1, h.state.handCount));
         h.send(c, { type: 'getHand', n });
       } else if (r === 4) h.send(c, { type: 'stand' });
-      else h.send(c, { type: 'setName', name: `N${rnd(100)}` });
+      else h.connect(`${c}-tab${rnd(3)}`, tokenOf(c), `N${rnd(100)}`); // a rename attempt
       continue;
     }
     if (roll < 96 && h.live.has('h')) {
@@ -231,7 +235,7 @@ function simulateRoom(seed: number, targetHands: number, seen: Set<string>): { c
           h.host({ cmd: 'denySeat', playerId: pickPlayer() });
           break;
         case 9:
-          h.host({ cmd: rnd(2) ? 'approveRebuy' : 'denyRebuy', playerId: s.rebuyRequests[0] ?? pickPlayer() });
+          h.host({ cmd: 'restock', playerId: s.players.find((p) => p.seat !== null && p.stack === 0)?.id ?? pickPlayer() });
           break;
         case 10:
           if (rnd(3) === 0) h.host({ cmd: 'kick', playerId: pickPlayer() });
@@ -292,13 +296,12 @@ function simulateRoom(seed: number, targetHands: number, seen: Set<string>): { c
       for (const x of humans) {
         if (!h.live.has(x)) h.connect(x, tokenOf(x));
         const you = h.view(x).you;
-        if (you.canRebuy && !you.rebuyRequested) h.send(x, { type: 'rebuy' });
-        else if (you.seat === null && !you.seatRequested) {
+        if (you.seat === null && !you.seatRequested) {
           const free = h.view(x).seats.findIndex((id) => id === null);
           if (free >= 0) h.send(x, { type: 'sit', seat: free });
         }
       }
-      for (const id of h.state.rebuyRequests.slice()) h.host({ cmd: 'approveRebuy', playerId: id });
+      if (h.view('h').you.isHost) restockBusted(h);
       for (const r of h.state.seatRequests.slice()) h.host({ cmd: 'approveSeat', playerId: r.playerId });
       // Elimination games with everyone busted but one: start over.
       const withChips = h.state.players.filter((p) => p.seat !== null && p.stack > 0).length;
@@ -308,11 +311,19 @@ function simulateRoom(seed: number, targetHands: number, seen: Set<string>): { c
     }
   }
 
-  // History responses never leak.
+  // Names never changed after the first hello.
   for (const c of humans) {
     if (!h.live.has(c)) h.connect(c, tokenOf(c));
+    expect(h.view(c).players.find((p) => p.id === h.playerId(c))?.name).toBe(c === 'h' ? 'Host' : c.toUpperCase());
+  }
+  // History responses never leak (or are refused when hand history is off).
+  for (const c of humans) {
     const pid = h.playerId(c);
     h.send(c, { type: 'getHands', limit: 50 });
+    if (!h.state.settings.handHistory) {
+      expect(h.errors(c).at(-1)?.code).toBe('not_allowed');
+      continue;
+    }
     for (const sum of h.last(c, 'hands')!.hands) {
       const rec = JSON.parse(h.store.getHand(sum.n)!) as StoredHandRecord;
       h.send(c, { type: 'getHand', n: sum.n });
@@ -352,7 +363,7 @@ describe('harness self-checks', () => {
     h.host({ cmd: 'start' });
     h.until(() => h.state.hand !== null);
     const theirs = h.state.hand!.state.seats.find((s) => s.playerId === h.playerId('p1'))!.cards[0];
-    const fake = { connId: 'h', message: { type: 'state', view: h.view('h'), events: [{ t: 'show', seat: 1, cards: [theirs, null] }], log: [] } };
+    const fake = { connId: 'h', message: { type: 'state', view: h.view('h'), events: [{ t: 'show', seat: 1, cards: [theirs, null] }] } };
     expect(() => scanForLeaks(h.state, [fake as unknown as Outgoing])).toThrow(/leaked/);
     const mine = { connId: 'p1', message: { ...fake.message, view: h.view('p1') } };
     expect(() => scanForLeaks(h.state, [mine as unknown as Outgoing])).not.toThrow();

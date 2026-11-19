@@ -4,7 +4,7 @@
  */
 
 /** Version tag of `RoomSnapshot`; bump when the stored shape changes incompatibly. */
-export const SNAPSHOT_VERSION = 1;
+export const SNAPSHOT_VERSION = 2;
 
 // ───────── Pacing (lets clients animate) ─────────
 
@@ -18,6 +18,10 @@ export const SHOWDOWN_DELAY_MS = 1000;
 export const RUN_TWICE_EXTRA_DELAY_MS = 2000;
 /** When dealing becomes possible again (game started or resumed, someone sat, returned or reconnected). */
 export const DEAL_RESUME_DELAY_MS = 1500;
+/** After a rabbit hunt is revealed, the next deal waits at least this long so everyone can look at the cards. */
+export const RABBIT_VIEW_MS = 5000;
+/** After a player shows cards once the hand is over, the next deal waits at least this long. */
+export const SHOW_VIEW_MS = 3000;
 
 // ───────── Timers ─────────
 
@@ -30,10 +34,6 @@ export const RIT_VOTE_MS = 10_000;
 
 /** Chat messages kept in the snapshot and sent in `welcome`. */
 export const CHAT_HISTORY = 100;
-/** Log entries kept in the snapshot. */
-export const RECENT_LOG = 300;
-/** Log entries sent in `welcome`. */
-export const WELCOME_LOG = 200;
 
 // ───────── Rate limits ─────────
 
@@ -56,5 +56,7 @@ export const MAX_BLIND_LEVEL = 200;
 export const MAX_BLIND = 1_000_000_000_000;
 /** Safety bound on timer steps processed in one call. */
 export const MAX_STEPS_PER_CALL = 2000;
+/** Settings changes listed by name in a notice; more are summarised as "and N more". */
+export const NOTICE_MAX_CHANGES = 3;
 /** Name used when a new player gives none. */
 export const DEFAULT_PLAYER_NAME = 'Player';

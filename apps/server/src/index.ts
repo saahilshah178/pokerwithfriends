@@ -6,7 +6,7 @@ import {
   ROOM_CODE_ALPHABET,
   ROOM_CODE_LENGTH,
 } from '@pwf/shared';
-import type { CreateRoomResponse, LogEntry, RoomInfoResponse, ServerMessage } from '@pwf/shared';
+import type { CreateRoomResponse, RoomInfoResponse, ServerMessage } from '@pwf/shared';
 import { createRoom, restoreRoom } from '@pwf/shared/room';
 import type { RoomApi, RoomInit, RoomSnapshot, RoomStore } from '@pwf/shared/room';
 
@@ -30,7 +30,7 @@ function secureRandomInt(maxExclusive: number): number {
   }
 }
 
-/** Hand history and the full game log, kept in the object's SQLite database. */
+/** Hand history, kept in the object's SQLite database. */
 class SqlRoomStore implements RoomStore {
   constructor(private readonly sql: SqlStorage) {}
 
@@ -51,22 +51,8 @@ class SqlRoomStore implements RoomStore {
     return rows.toArray().map((row) => row.data);
   }
 
-  appendLog(entries: LogEntry[]): void {
-    for (const entry of entries) {
-      this.sql.exec('INSERT OR REPLACE INTO log (id, data) VALUES (?, ?)', entry.id, JSON.stringify(entry));
-    }
-  }
-
-  readLog(): LogEntry[] {
-    return this.sql
-      .exec<{ data: string }>('SELECT data FROM log ORDER BY id ASC')
-      .toArray()
-      .map((row) => JSON.parse(row.data) as LogEntry);
-  }
-
   clear(): void {
     this.sql.exec('DELETE FROM hands');
-    this.sql.exec('DELETE FROM log');
   }
 }
 
@@ -94,7 +80,6 @@ export class RoomDO extends DurableObject<Env> {
     if (this.load()) return false;
     this.sql.exec('CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)');
     this.sql.exec('CREATE TABLE IF NOT EXISTS hands (n INTEGER PRIMARY KEY, data TEXT NOT NULL)');
-    this.sql.exec('CREATE TABLE IF NOT EXISTS log (id INTEGER PRIMARY KEY, data TEXT NOT NULL)');
     this.room = createRoom(init, this.deps());
     await this.flush();
     return true;

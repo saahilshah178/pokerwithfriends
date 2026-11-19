@@ -1,6 +1,6 @@
-/** Taking and leaving seats, stacks, rebuys and the ledger fields that go with them. */
+/** Taking and leaving seats, stacks, restocks and the ledger fields that go with them. */
 import { fmtChips } from './format';
-import { inLiveHand, isBusted, type Ctx, type PlayerRec, type RoomState } from './state';
+import { inLiveHand, type Ctx, type PlayerRec, type RoomState } from './state';
 
 /** Put `p` in `seat` (already validated: seat exists and is empty, `p` is not seated). */
 export function sitPlayer(c: Ctx, p: PlayerRec, seat: number): void {
@@ -19,7 +19,6 @@ export function sitPlayer(c: Ctx, p: PlayerRec, seat: number): void {
     p.timeChips = s.settings.timeChips;
   }
   s.seatRequests = s.seatRequests.filter((r) => r.playerId !== p.id && r.seat !== seat);
-  c.log('system', `${p.name} sat down in seat ${seat + 1} with ${fmtChips(p.stack)}`);
   c.touch();
 }
 
@@ -39,20 +38,13 @@ export function standPlayer(c: Ctx, p: PlayerRec, kicked: boolean): void {
 
 /** Free the seat right now. A kicked bot leaves the room (its ledger row stays). */
 export function leaveSeat(c: Ctx, p: PlayerRec, kicked: boolean): void {
-  const s = c.s;
   const seat = p.seat;
   p.seat = null;
   p.leaving = null;
   p.away = false;
   p.timeouts = 0;
-  s.rebuyRequests = s.rebuyRequests.filter((id) => id !== p.id);
-  if (p.isBot && kicked) {
-    p.removed = true;
-    c.log('system', `${p.name} was removed from the table`);
-  } else if (seat !== null) {
-    if (kicked) p.kicked = true;
-    c.log('system', `${p.name} left seat ${seat + 1}${kicked ? ' (removed by the host)' : ''}`);
-  }
+  if (p.isBot && kicked) p.removed = true;
+  else if (seat !== null && kicked) p.kicked = true;
   c.touch();
 }
 
@@ -62,47 +54,42 @@ export function applyStack(c: Ctx, p: PlayerRec, stack: number): void {
   if (diff > 0) p.buyIn += diff;
   else p.cashOut -= diff;
   p.stack = stack;
-  if (stack > 0) {
-    p.place = null;
-    c.s.rebuyRequests = c.s.rebuyRequests.filter((id) => id !== p.id);
-  }
+  if (stack > 0) clearPlace(c.s, p);
   c.touch();
 }
 
-export function rebuyAllowed(s: RoomState, p: PlayerRec): boolean {
-  return s.settings.rebuy !== 'off' && (s.settings.maxRebuys === 0 || p.rebuys < s.settings.maxRebuys);
+/**
+ * `p` is back in the game: forget their finishing place. Everyone eliminated
+ * earlier keeps their place; everyone placed ahead of `p` now finishes behind
+ * them, one place lower.
+ */
+export function clearPlace(s: RoomState, p: PlayerRec): void {
+  const old = p.place;
+  if (old === null) return;
+  p.place = null;
+  for (const q of s.players) if (q !== p && q.place !== null && q.place < old) q.place += 1;
 }
 
-/** Busted, seated, and the settings allow a (further) rebuy. */
-export function canRebuy(s: RoomState, p: PlayerRec): boolean {
-  return !p.removed && s.phase !== 'ended' && isBusted(s, p) && rebuyAllowed(s, p);
+/** Why the host cannot restock `p` right now, or null when they can. */
+export function restockRefusal(s: RoomState, p: PlayerRec): string | null {
+  if (s.settings.rebuy !== 'host') return 'Restocking is turned off';
+  if (s.phase === 'ended') return 'The game is over';
+  if (p.seat === null) return 'That player is not seated';
+  if (p.stack > 0 || p.pendingStack !== null) return 'That player still has chips';
+  if (inLiveHand(s, p.id)) return 'That player is still in the hand';
+  return null;
 }
 
-export function grantRebuy(c: Ctx, p: PlayerRec): void {
+/** Give a busted player `settings.rebuyAmount` chips (already checked with `restockRefusal`). */
+export function restock(c: Ctx, p: PlayerRec): void {
   const amount = c.s.settings.rebuyAmount;
   p.stack += amount;
   p.buyIn += amount;
   p.rebuys += 1;
-  p.place = null;
-  c.s.rebuyRequests = c.s.rebuyRequests.filter((id) => id !== p.id);
-  c.log('system', `${p.name} rebought for ${fmtChips(amount)}`);
+  p.boughtIn = true;
+  clearPlace(c.s, p);
+  c.notice(`${p.name} was restocked with ${fmtChips(amount)}`);
   c.touch();
-}
-
-/** Ask for a rebuy according to the settings. Returns false when not allowed. */
-export function requestRebuy(c: Ctx, p: PlayerRec): boolean {
-  const s = c.s;
-  if (!canRebuy(s, p)) return false;
-  if (s.settings.rebuy === 'auto') {
-    grantRebuy(c, p);
-    return true;
-  }
-  if (!s.rebuyRequests.includes(p.id)) {
-    s.rebuyRequests.push(p.id);
-    c.log('system', `${p.name} asked the host for a rebuy`);
-    c.touch();
-  }
-  return true;
 }
 
 /** Spectators who never sat and have no connection left are forgotten. */
@@ -112,6 +99,5 @@ export function dropIfGone(c: Ctx, p: PlayerRec): void {
   if (s.conns.some((cn) => cn.playerId === p.id)) return;
   s.players = s.players.filter((q) => q !== p);
   s.seatRequests = s.seatRequests.filter((r) => r.playerId !== p.id);
-  s.rebuyRequests = s.rebuyRequests.filter((id) => id !== p.id);
   c.touch();
 }

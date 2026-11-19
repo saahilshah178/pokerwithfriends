@@ -47,6 +47,8 @@ class Client {
     this.errors = [];
     this.socket = null;
     this.welcomes = 0;
+    this.restocked = new Map();
+    this.restocks = 0;
   }
 
   connect() {
@@ -59,6 +61,7 @@ class Client {
       socket.onmessage = (event) => {
         if (event.data === 'pong') return;
         const message = JSON.parse(event.data);
+        if ('log' in message) fail(`${this.name}: ${message.type} still carries a log`);
         if (message.type === 'welcome') {
           this.welcomes += 1;
           clearTimeout(timer);
@@ -97,7 +100,15 @@ class Client {
     const you = view.you;
     const hand = view.hand;
 
-    if (you.canRebuy && !you.rebuyRequested) this.send({ type: 'rebuy' });
+    // Nobody rebuys by themselves: the host restocks busted players so the game keeps going.
+    if (you.isHost && view.settings.rebuy === 'host' && view.phase !== 'ended') {
+      for (const p of view.players) {
+        if (p.status !== 'busted' || Date.now() - (this.restocked.get(p.id) ?? 0) < 1500) continue;
+        this.restocked.set(p.id, Date.now());
+        this.restocks += 1;
+        this.send({ type: 'host', cmd: 'restock', playerId: p.id });
+      }
+    }
     if (you.mustVoteRit) this.send({ type: 'ritVote', agree: rand() < 0.7 });
     if (this.me?.status === 'away' && you.seat !== null) this.send({ type: 'away', away: false });
     if (hand && you.canShow && rand() < 0.05) this.send({ type: 'show', cards: 'both' });
@@ -129,6 +140,7 @@ class Client {
 
 function checkView(client, view) {
   const where = `${client.name} hand ${view.hand?.n ?? '-'}`;
+  if ('rebuyRequests' in view || 'canRebuy' in view.you) fail(`${where}: the view still has rebuy requests`);
   const sum = (items, pick) => items.reduce((total, item) => total + pick(item), 0);
 
   const net = sum(view.ledger, (row) => row.net);
@@ -265,6 +277,7 @@ async function main() {
   console.log(
     `Played ${host.view.handCount} hands, phase ${host.view.phase}, level ${host.view.blinds.level} (${host.view.blinds.sb}/${host.view.blinds.bb}), tolerated race errors: ${tolerated}`,
   );
+  console.log(`Restocks sent by the host: ${host.restocks}`);
   console.log('Stacks:', host.view.ledger.map((row) => `${row.name} ${row.stack} (${row.net >= 0 ? '+' : ''}${row.net})`).join(', '));
 
   for (const client of clients) client.drop();

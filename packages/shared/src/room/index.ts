@@ -17,15 +17,36 @@ export function createRoom(init: RoomInit, deps: RoomDeps): RoomApi {
     const host = newPlayer(randomId(room, 'p'), init.hostToken, cleanName(init.hostName) || DEFAULT_PLAYER_NAME);
     s.players.push(host);
     s.hostId = host.id;
-    room.log('system', `${host.name} created the room`);
   });
   return room;
 }
 
-/** Rebuild a room from a snapshot taken earlier with `RoomApi.snapshot()`. */
+/** Rebuild a room from a snapshot taken earlier with `RoomApi.snapshot()`, bringing older ones up to date. */
 export function restoreRoom(snapshot: RoomSnapshot, deps: RoomDeps): RoomApi {
-  if (typeof snapshot !== 'object' || snapshot === null || snapshot.v !== SNAPSHOT_VERSION) {
-    throw new Error(`restoreRoom: unsupported snapshot version ${String((snapshot as { v?: unknown } | null)?.v)}`);
+  const v = typeof snapshot === 'object' && snapshot !== null ? (snapshot as { v?: unknown }).v : undefined;
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < 1 || v > SNAPSHOT_VERSION) {
+    throw new Error(`restoreRoom: unsupported snapshot version ${String(v)}`);
   }
-  return new Room(snapshot as unknown as RoomState, deps);
+  return new Room(v === SNAPSHOT_VERSION ? (snapshot as unknown as RoomState) : upgradeSnapshot(snapshot), deps);
+}
+
+/**
+ * Version 1 → current: settings re-validated (old rebuy modes become 'host',
+ * new settings get their defaults), rebuy requests and the game log dropped,
+ * new fields defaulted.
+ */
+function upgradeSnapshot(old: RoomSnapshot): RoomState {
+  const {
+    rebuyRequests: _rebuyRequests,
+    log: _log,
+    nextLogId: _nextLogId,
+    ...rest
+  } = JSON.parse(JSON.stringify(old)) as Record<string, unknown>;
+  const s = rest as unknown as RoomState;
+  s.v = SNAPSHOT_VERSION;
+  s.settings = applySettingsPatch(DEFAULT_SETTINGS, rest.settings);
+  if (typeof s.dealNotBefore !== 'number') s.dealNotBefore = 0;
+  const players = Array.isArray(s.players) ? s.players : [];
+  s.players = players.map((p) => ({ ...newPlayer(p.id, p.token, p.name), ...p }));
+  return s;
 }

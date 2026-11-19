@@ -1,7 +1,7 @@
 /** The `RoomApi` implementation: call plumbing, identity, broadcasting and timers. */
-import { PROTOCOL_VERSION, type ErrorCode, type GameEvent, type LogEntry, type RoomInfoResponse, type ServerMessage } from '../protocol';
+import { PROTOCOL_VERSION, type ErrorCode, type GameEvent, type RoomInfoResponse, type ServerMessage } from '../protocol';
 import { handleClientMessage } from './client';
-import { CHAT_HISTORY, DEFAULT_PLAYER_NAME, RECENT_LOG, TOKEN_MAX_LENGTH, TOKEN_MIN_LENGTH, WELCOME_LOG } from './constants';
+import { CHAT_HISTORY, DEFAULT_PLAYER_NAME, TOKEN_MAX_LENGTH, TOKEN_MIN_LENGTH } from './constants';
 import { pump } from './flow';
 import { cleanName, uniqueName } from './format';
 import { dropIfGone } from './seats';
@@ -17,7 +17,6 @@ export class Room implements RoomApi, Ctx {
 
   private out: Outgoing[] = [];
   private events: GameEvent[] = [];
-  private newLog: LogEntry[] = [];
   private dirty = false;
   private welcome = new Set<string>();
 
@@ -36,11 +35,8 @@ export class Room implements RoomApi, Ctx {
     this.events.push(e);
   }
 
-  log(kind: LogEntry['kind'], text: string, hand: number | null = null): void {
-    const entry: LogEntry = { id: this.s.nextLogId++, t: this.now, hand, kind, text };
-    this.s.log.push(entry);
-    if (this.s.log.length > RECENT_LOG) this.s.log.splice(0, this.s.log.length - RECENT_LOG);
-    this.newLog.push(entry);
+  notice(text: string): void {
+    this.events.push({ t: 'notice', text });
   }
 
   send(connId: string, message: ServerMessage): void {
@@ -52,8 +48,6 @@ export class Room implements RoomApi, Ctx {
   }
 
   resetHistory(): void {
-    this.s.log = [];
-    this.newLog = [];
     this.deps.store.clear();
   }
 
@@ -77,7 +71,6 @@ export class Room implements RoomApi, Ctx {
       this.s = JSON.parse(backup) as RoomState;
       this.out.length = outBefore;
       this.events = [];
-      this.newLog = [];
       this.dirty = false;
       this.welcome.clear();
     }
@@ -85,8 +78,7 @@ export class Room implements RoomApi, Ctx {
 
   private flush(): void {
     const s = this.s;
-    if (this.newLog.length > 0) this.deps.store.appendLog(this.newLog);
-    const changed = this.dirty || this.events.length > 0 || this.newLog.length > 0;
+    const changed = this.dirty || this.events.length > 0;
     if (changed || this.welcome.size > 0) {
       const views = new ViewBuilder(s, this.now);
       for (const conn of s.conns) {
@@ -98,15 +90,13 @@ export class Room implements RoomApi, Ctx {
             protocol: PROTOCOL_VERSION,
             view: views.viewFor(p),
             chat: s.chat.slice(-CHAT_HISTORY),
-            log: s.log.slice(-WELCOME_LOG),
           });
         } else if (changed) {
-          this.send(conn.id, { type: 'state', view: views.viewFor(p), events: this.events, log: this.newLog });
+          this.send(conn.id, { type: 'state', view: views.viewFor(p), events: this.events });
         }
       }
     }
     this.events = [];
-    this.newLog = [];
     this.dirty = false;
     this.welcome.clear();
   }
@@ -119,7 +109,7 @@ export class Room implements RoomApi, Ctx {
         message: {
           type: 'error',
           code: 'bad_protocol',
-          message: `This server speaks protocol ${PROTOCOL_VERSION}; please reload the page.`,
+          message: 'This page is out of date. Refresh to keep playing.',
           fatal: true,
         },
         close: true,
@@ -134,13 +124,11 @@ export class Room implements RoomApi, Ctx {
     let p = s.players.find((q) => q.token === token);
     const previous = s.conns.find((cn) => cn.id === connId);
     if (previous) s.conns = s.conns.filter((cn) => cn !== previous);
-    const name = cleanName(m.name);
-    const otherNames = s.players.filter((q) => !q.removed && q !== p).map((q) => q.name);
+    // The name only counts the first time a device joins: names never change afterwards.
     if (!p) {
-      p = newPlayer(randomId(this, 'p'), token, uniqueName(name || DEFAULT_PLAYER_NAME, otherNames));
+      const otherNames = s.players.filter((q) => !q.removed).map((q) => q.name);
+      p = newPlayer(randomId(this, 'p'), token, uniqueName(cleanName(m.name) || DEFAULT_PLAYER_NAME, otherNames));
       s.players.push(p);
-    } else if (name) {
-      p.name = uniqueName(name, otherNames);
     }
     s.conns.push({ id: connId, playerId: p.id });
     if (previous && previous.playerId !== p.id) {

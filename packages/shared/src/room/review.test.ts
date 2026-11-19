@@ -12,6 +12,8 @@ import {
   HOST_TOKEN,
   hiddenInRecord,
   leakedInRecordMessage,
+  restockable,
+  restockBusted,
   setupTable,
   untilActor,
   type Harness,
@@ -105,8 +107,8 @@ describe('review: cheating and information leaks', () => {
     { cmd: 'newGame' },
     { cmd: 'approveSeat', playerId: 'x' },
     { cmd: 'denySeat', playerId: 'x' },
-    { cmd: 'approveRebuy', playerId: 'x' },
-    { cmd: 'denyRebuy', playerId: 'x' },
+    { cmd: 'restock', playerId: 'self' },
+    { cmd: 'restock', playerId: 'x' },
     { cmd: 'kick', playerId: 'self' },
     { cmd: 'setStack', playerId: 'self', stack: 1e9 },
     { cmd: 'setAway', playerId: 'self', away: true },
@@ -120,7 +122,7 @@ describe('review: cheating and information leaks', () => {
 
   it('no host command works for a seated player, a spectator or a second tab of a non-host', () => {
     for (const phase of ['lobby', 'running'] as const) {
-      const h = setupTable({ others: 1, start: phase === 'running', settings: { seatApproval: true, rebuy: 'approval' } });
+      const h = setupTable({ others: 1, start: phase === 'running', settings: { seatApproval: true, rebuy: 'host' } });
       h.connect('spec', 'spectator-token-1', 'Spec');
       h.connect('p1b', 'token-p1-xyz'); // second tab of p1
       h.send('spec', { type: 'sit', seat: 4 }); // a pending seat request someone could try to approve
@@ -218,7 +220,6 @@ describe('review: cheating and information leaks', () => {
       // Somebody pokes at history mid-hand (records of finished hands only).
       const asker = viewers[rng(viewers.length)]!;
       h.send(asker, { type: 'getHand', n: h.state.handCount + 1 });
-      h.send(asker, { type: 'getLog' });
       const pol: Policy = (['fold', 'check', 'shove'] as const)[rng(3)]!;
       playUntil(h, conns, () => h.state.hand !== null && h.state.hand.state.waiting.kind === 'complete' && h.state.hand.state.n === k + 1, pol);
       for (const v of viewers) {
@@ -234,8 +235,8 @@ describe('review: cheating and information leaks', () => {
           expect(leakedInRecordMessage(JSON.stringify(summary), hiddenInRecord(r, viewer))).toEqual([]);
         }
       }
-      // Rebuy anyone who busted so the game goes on.
-      for (const c of conns) h.send(c, { type: 'rebuy' });
+      // Restock anyone who busted so the game goes on.
+      restockBusted(h);
       h.until(dealtNo(h, k + 2));
     }
   });
@@ -244,52 +245,17 @@ describe('review: cheating and information leaks', () => {
 // ───────── chips ─────────
 
 describe('review: chips and the ledger', () => {
-  it('two rebuy messages in auto mode credit once; approve twice credits once', () => {
+  it('two restock commands credit once; a restock after standing up is refused', () => {
     const conns = connsOf(1);
-    const h = setupTable({ others: 1, start: true, settings: { rebuy: 'auto', turnTimeSec: 0, rebuyAmount: 700 } });
+    const h = setupTable({ others: 1, start: true, settings: { turnTimeSec: 0, rebuyAmount: 700 } });
     h.host({ cmd: 'setStack', playerId: pid(h, 'p1'), stack: 20 });
     playUntil(h, conns, () => rec(h, 'p1').stack === 0 || rec(h, 'h').stack === 0);
     const loser = rec(h, 'p1').stack === 0 ? 'p1' : 'h';
-    h.send(loser, { type: 'rebuy' });
-    h.send(loser, { type: 'rebuy' });
+    h.host({ cmd: 'restock', playerId: pid(h, loser) });
+    h.host({ cmd: 'restock', playerId: pid(h, loser) });
+    expect(h.errors('h').at(-1)?.code).toBe('not_allowed');
     expect(rec(h, loser)).toMatchObject({ stack: 700, rebuys: 1 });
     ledgerBalances(h.view('h'));
-  });
-
-  it('a rebuy request vanishes when the player stands; approving it then does nothing', () => {
-    const conns = connsOf(1);
-    const h = setupTable({ others: 1, start: true, settings: { rebuy: 'approval', turnTimeSec: 0 } });
-    h.host({ cmd: 'setStack', playerId: pid(h, 'p1'), stack: 20 });
-    playUntil(h, conns, () => rec(h, 'p1').stack === 0, 'shove');
-    h.send('p1', { type: 'rebuy' });
-    expect(h.view('h').rebuyRequests).toEqual([pid(h, 'p1')]);
-    h.send('p1', { type: 'stand' });
-    expect(h.view('h').rebuyRequests).toEqual([]);
-    h.host({ cmd: 'approveRebuy', playerId: pid(h, 'p1') });
-    expect(h.errors('h').at(-1)?.code).toBe('not_allowed');
-    expect(rec(h, 'p1').stack).toBe(0);
-  });
-
-  it('approving a rebuy respects the rebuy settings in force at approval time', () => {
-    for (const change of [{ maxRebuys: 1 }, { rebuy: 'off' }] as const) {
-      const conns = connsOf(1);
-      const h = setupTable({ others: 1, start: true, settings: { rebuy: 'approval', turnTimeSec: 0, maxRebuys: 0 } });
-      // p1 has already rebought once.
-      h.host({ cmd: 'setStack', playerId: pid(h, 'p1'), stack: 20 });
-      playUntil(h, conns, () => rec(h, 'p1').stack === 0, 'shove');
-      h.send('p1', { type: 'rebuy' });
-      h.host({ cmd: 'approveRebuy', playerId: pid(h, 'p1') });
-      expect(rec(h, 'p1').rebuys).toBe(1);
-      h.host({ cmd: 'setStack', playerId: pid(h, 'p1'), stack: 20 });
-      playUntil(h, conns, () => rec(h, 'p1').stack === 0 && !h.state.hand!.state.seats.some((x) => x.playerId === pid(h, 'p1') && h.state.hand!.state.waiting.kind !== 'complete'), 'shove');
-      h.send('p1', { type: 'rebuy' });
-      expect(h.view('h').rebuyRequests).toEqual([pid(h, 'p1')]);
-      h.host({ cmd: 'updateSettings', patch: change });
-      expect(h.view('p1').you.canRebuy).toBe(false);
-      h.host({ cmd: 'approveRebuy', playerId: pid(h, 'p1') });
-      expect(h.errors('h').at(-1)?.code).toBe('not_allowed');
-      expect(rec(h, 'p1')).toMatchObject({ stack: 0, rebuys: 1 });
-    }
   });
 
   it('setStack during a hand waits for the end, survives a kick, and keeps the ledger balanced', () => {
@@ -424,7 +390,7 @@ describe('review: button and blinds', () => {
   it('heads-up after a bust: last hand\'s big blind does not post it again; and back to three', () => {
     for (let seed = 1; seed <= 6; seed++) {
       const conns = connsOf(2);
-      const h = setupTable({ seed, others: 2, start: true, settings: { turnTimeSec: 0, rebuy: 'auto' } });
+      const h = setupTable({ seed, others: 2, start: true, settings: { turnTimeSec: 0 } });
       h.until(dealtNo(h, 1));
       const d1 = currentDeal(h);
       // The button player stands up after hand 1, leaving the two blinds heads-up.
@@ -454,7 +420,7 @@ describe('review: button and blinds', () => {
   it('random churn (away, stand, re-sit, busts, bots) never has anyone post the big blind twice in a row', () => {
     for (const dealAway of [false, true]) {
       const conns = connsOf(4);
-      const h = setupTable({ seed: dealAway ? 3 : 4, others: 4, start: false, settings: { turnTimeSec: 0, rebuy: 'auto', dealAwayPlayers: dealAway } });
+      const h = setupTable({ seed: dealAway ? 3 : 4, others: 4, start: false, settings: { turnTimeSec: 0, dealAwayPlayers: dealAway } });
       h.host({ cmd: 'addBot', level: 'medium', seat: 6 });
       h.host({ cmd: 'start' });
       const rng = seededRandomInt(dealAway ? 11 : 12);
@@ -463,8 +429,8 @@ describe('review: button and blinds', () => {
         h.until(dealtNo(h, k));
         deals.push(currentDeal(h));
         playUntil(h, conns, handDone(h), (['fold', 'check', 'shove'] as const)[rng(3)]);
+        restockBusted(h);
         for (const c of conns) {
-          h.send(c, { type: 'rebuy' });
           const r = rng(20);
           if (r === 0) h.send(c, { type: 'away', away: true });
           else if (r < 4) h.send(c, { type: 'away', away: false });
@@ -520,16 +486,16 @@ describe('review: timers and getting stuck', () => {
     if (c) expect(h.view(c).hand!.actionTotalMs).toBe(7000);
   });
 
-  it('time chips are never refilled by rebuys, standing or re-sitting; only newGame or the host', () => {
+  it('time chips are never refilled by restocks, standing or re-sitting; only newGame or the host', () => {
     const conns = connsOf(1);
-    const h = setupTable({ others: 1, start: true, settings: { turnTimeSec: 10, timeChips: 1, rebuy: 'auto' } });
+    const h = setupTable({ others: 1, start: true, settings: { turnTimeSec: 10, timeChips: 1 } });
     const a = untilActor(h, conns);
     h.send(a, { type: 'timeChip' });
     expect(rec(h, a).timeChips).toBe(0);
     h.host({ cmd: 'setStack', playerId: pid(h, a), stack: 0 });
     playUntil(h, conns, handDone(h));
     h.host({ cmd: 'pause' });
-    if (rec(h, a).stack === 0) h.send(a, { type: 'rebuy' });
+    if (rec(h, a).stack === 0) h.host({ cmd: 'restock', playerId: pid(h, a) });
     h.send(a, { type: 'stand' });
     h.send(a, { type: 'sit', seat: 5 });
     expect(rec(h, a).timeChips).toBe(0);
@@ -655,7 +621,7 @@ describe('review: timers and getting stuck', () => {
       others: 3,
       start: false,
       roundTrip: true,
-      settings: { turnTimeSec: 0, runItTwice: 'ask', rebuy: 'approval', blindSchedule: { mode: 'minutes', interval: 1, multiplier: 1.5, levels: [] } },
+      settings: { turnTimeSec: 0, runItTwice: 'ask', rebuy: 'host', stats: false, handHistory: false, blindSchedule: { mode: 'minutes', interval: 1, multiplier: 1.5, levels: [] } },
     });
     h.host({ cmd: 'addBot', level: 'easy', seat: 5 });
     h.host({ cmd: 'start' });
@@ -687,12 +653,12 @@ describe('review: timers and getting stuck', () => {
       } else if (r < 50) h.send(c, { type: 'away', away: rng(2) === 0 });
       else if (r < 53) h.send(c, { type: 'stand' });
       else if (r < 60) h.send(c, { type: 'sit', seat: rng(6) });
-      else if (r < 63) h.send(c, { type: 'rebuy' });
+      else if (r < 63) h.send(c, { type: 'getHands' });
       else if (r < 66) h.send(c, { type: 'ritVote', agree: rng(2) === 0 });
       else if (r < 67 && online.has('h')) h.host({ cmd: (['pause', 'resume'] as const)[rng(2)] });
       else if (r < 69 && online.has('h')) {
-        const id = h.state.rebuyRequests[0];
-        if (id) h.host({ cmd: 'approveRebuy', playerId: id });
+        const id = restockable(h)[0] ?? pid(h, c);
+        h.host({ cmd: 'restock', playerId: id });
       } else if (r < 70 && online.has('h')) h.host({ cmd: 'setAway', playerId: pid(h, c), away: rng(2) === 0 });
       else if (r < 71 && online.has('h')) h.host({ cmd: 'kick', playerId: pid(h, c) });
       else if (r < 72 && online.has('h')) h.host({ cmd: 'updateSettings', patch: { turnTimeSec: [0, 5, 30][rng(3)] } });
@@ -705,9 +671,9 @@ describe('review: timers and getting stuck', () => {
         else h.host({ cmd: 'addBot', level: 'medium' });
       } else if (r < 77 && online.has('h')) {
         const patches = [
-          { rebuy: 'auto' },
-          { rebuy: 'approval', maxRebuys: rng(3) },
+          { rebuy: 'host' },
           { rebuy: 'off' },
+          { stats: rng(2) === 0, handHistory: rng(2) === 0 },
           { dealAwayPlayers: rng(2) === 0 },
           { runItTwice: 'always' },
           { smallBlind: 5 + rng(3) * 5, bigBlind: 20 + rng(3) * 10 },
@@ -902,9 +868,9 @@ describe('review: dealing away players', () => {
 // ───────── snapshot ─────────
 
 describe('review: snapshot safety', () => {
-  it('stays bounded over a long game with chat, emotes, bots, sit/stand churn and rebuys', () => {
+  it('stays bounded over a long game with chat, emotes, bots, sit/stand churn and restocks', () => {
     const conns = connsOf(2);
-    const h = setupTable({ others: 2, start: false, check: false, settings: { turnTimeSec: 0, rebuy: 'auto', nextHandDelaySec: 1 } });
+    const h = setupTable({ others: 2, start: false, check: false, settings: { turnTimeSec: 0, nextHandDelaySec: 1 } });
     h.host({ cmd: 'addBot', level: 'easy' });
     h.host({ cmd: 'addBot', level: 'hard' });
     h.host({ cmd: 'start' });
@@ -912,8 +878,8 @@ describe('review: snapshot safety', () => {
     let at100 = 0;
     for (let k = 1; k <= 150; k++) {
       playUntil(h, conns, () => h.state.hand !== null && h.state.hand.state.n === k && handDone(h)(), 'shove');
+      restockBusted(h);
       for (const c of conns) {
-        h.send(c, { type: 'rebuy' });
         h.send(c, { type: 'chat', text: `hand ${k} `.repeat(30) });
         h.send(c, { type: 'emote', emoji: '🔥' });
       }
@@ -932,7 +898,7 @@ describe('review: snapshot safety', () => {
 describe('review: view consistency', () => {
   it('you.legal is only for the actor and everything it allows is accepted; can* flags match the server', () => {
     const conns = connsOf(3);
-    const h = setupTable({ seed: 8, others: 3, start: true, settings: { turnTimeSec: 0, rebuy: 'auto' } });
+    const h = setupTable({ seed: 8, others: 3, start: true, settings: { turnTimeSec: 0 } });
     h.connect('spec', 'spectator-token-1');
     const rng = seededRandomInt(3);
     for (let i = 0; i < 600; i++) {
@@ -955,10 +921,6 @@ describe('review: view consistency', () => {
         for (const c of conns) {
           const you = h.view(c).you;
           const errs = h.errors(c).length;
-          if (you.canRebuy) {
-            h.send(c, { type: 'rebuy' });
-            expect(h.errors(c).length).toBe(errs);
-          }
           if (you.canShow && rng(3) === 0) {
             h.send(c, { type: 'show', cards: 'both' });
             expect(h.errors(c).length).toBe(errs);
@@ -967,6 +929,11 @@ describe('review: view consistency', () => {
             h.send(c, { type: 'show', cards: 0 });
             expect(h.errors(c).length).toBe(errs + 1);
           }
+        }
+        for (const id of restockable(h)) {
+          const errs = h.errors('h').length;
+          h.host({ cmd: 'restock', playerId: id });
+          expect(h.errors('h').length).toBe(errs);
         }
         const next = h.room.nextAlarmAt();
         if (next === null) break;
@@ -977,7 +944,7 @@ describe('review: view consistency', () => {
       const v = h.view('spec');
       for (const [seat, id] of v.seats.entries()) if (id) expect(v.players.find((p) => p.id === id)!.seat).toBe(seat);
       for (const p of v.players) if (p.seat !== null) expect(v.seats[p.seat]).toBe(p.id);
-      for (const id of v.rebuyRequests) expect(v.players.some((p) => p.id === id)).toBe(true);
+      for (const p of v.players) expect(p.status === 'busted').toBe(p.seat !== null && p.stack === 0 && !(v.hand && v.hand.stage !== 'complete' && v.hand.seats.some((x) => x.playerId === p.id)));
       for (const r of v.ledger) {
         const p = v.players.find((q) => q.id === r.playerId);
         const hs = v.hand && v.hand.stage !== 'complete' ? v.hand.seats.find((x) => x.playerId === r.playerId) : undefined;
