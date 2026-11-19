@@ -43,12 +43,22 @@ export function RoomPage({ code }: { code: string }) {
   if (!name) return <NamePrompt code={code} onSubmit={(value) => setLocalName(setName(value))} />;
 
   if (fatalError) {
+    if (fatalError.code === 'bad_protocol') {
+      // The app was updated while this tab was open.
+      return (
+        <CenteredMessage
+          title="This page is out of date"
+          body="The game was updated. Refresh to keep playing; your seat and chips are saved."
+          action={{ label: 'Refresh', onClick: () => window.location.reload() }}
+        />
+      );
+    }
     return (
       <CenteredMessage
-        title={fatalError.code === 'room_not_found' ? 'Room not found' : 'Could not join'}
+        title={fatalError.code === 'room_not_found' ? 'Table not found' : 'Could not join'}
         body={
           fatalError.code === 'room_not_found'
-            ? `There is no room with the code ${code}. Check the link, or start a new one.`
+            ? `There is no table with the code ${code}. Check the link, or start a new one.`
             : fatalError.message
         }
       />
@@ -115,14 +125,22 @@ function NamePrompt({ code, onSubmit }: { code: string; onSubmit: (name: string)
   );
 }
 
-function CenteredMessage({ title, body }: { title: string; body: string }) {
+function CenteredMessage({
+  title,
+  body,
+  action,
+}: {
+  title: string;
+  body: string;
+  action?: { label: string; onClick: () => void };
+}) {
   return (
     <div className="flex h-dvh items-center justify-center p-4">
       <div className="panel w-full max-w-sm p-6 text-center">
         <h1 className="text-xl font-semibold">{title}</h1>
         <p className="mt-2 text-sm text-muted">{body}</p>
-        <button type="button" className="btn btn-primary mt-5" onClick={() => navigate('/')}>
-          Back to home
+        <button type="button" className="btn btn-primary mt-5" onClick={action?.onClick ?? (() => navigate('/'))}>
+          {action?.label ?? 'Back to home'}
         </button>
       </div>
     </div>
