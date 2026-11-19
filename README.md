@@ -11,7 +11,8 @@ Live at **https://pokerwithfriends.vercel.app**
 - Join by link or six-character code, pick a seat, play from a laptop or a phone.
 - Your seat and chips survive a refresh or a dropped connection.
 - Fold / check / call / raise with a slider, pot-fraction presets, pre-actions and hotkeys (F, C, R, Enter, T).
-- Chat, quick reactions, sounds, four-colour deck, felt and card-back themes, amounts in chips or big blinds.
+- Chat with private whispers to one player, quick reactions, sounds, four-colour deck, felt and card-back themes, amounts in chips or big blinds.
+- Seats are in the same place for everyone: the seat you click is the seat you get.
 - Ledger with settle-up, and, when the host turns them on, hand history with a step-through replay and per-player stats (VPIP, PFR, aggression, showdown numbers).
 
 **For the host only** (players cannot change any of this)
@@ -23,7 +24,7 @@ Live at **https://pokerwithfriends.vercel.app**
 - Run it twice, rabbit hunt, 7-2 bounty, auto-muck, showing cards, all-in equity.
 - Pause, pause after this hand, end game with final standings, new game.
 - Per player: restock, remove, set stack, sit out, set time chips, move seat, hand over the host role.
-- Whether the table keeps player stats and hand history.
+- Whether the table keeps player stats and hand history, and whether players may whisper.
 - Bots at three levels to fill seats.
 
 With restocks off the game is an elimination game: it ends by itself when one player has all the chips and shows the finishing order.
