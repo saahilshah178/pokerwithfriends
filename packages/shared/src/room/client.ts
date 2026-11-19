@@ -21,7 +21,7 @@ import {
   HANDS_PAGE_MAX,
   MAX_EMOTE_LENGTH,
 } from './constants';
-import { cleanName, fmtChips, logHandEvent } from './format';
+import { cleanName, fmtChips, logHandEvent, uniqueName } from './format';
 import { applyStep, storeHandRecord } from './flow';
 import { handleHostCommand } from './host';
 import { requestRebuy, sitPlayer, standPlayer } from './seats';
@@ -73,8 +73,12 @@ export function handleClientMessage(c: Ctx, connId: string, p: PlayerRec, m: Msg
 }
 
 function setName(c: Ctx, connId: string, p: PlayerRec, m: Msg): void {
-  const name = cleanName(m.name);
-  if (!name) return c.error(connId, 'bad_request', 'Name must not be empty');
+  const cleaned = cleanName(m.name);
+  if (!cleaned) return c.error(connId, 'bad_request', 'Name must not be empty');
+  const name = uniqueName(
+    cleaned,
+    c.s.players.filter((q) => !q.removed && q !== p).map((q) => q.name),
+  );
   if (name === p.name) return;
   c.log('system', `${p.name} is now known as ${name}`);
   p.name = name;
@@ -88,7 +92,8 @@ function sit(c: Ctx, connId: string, p: PlayerRec, m: Msg): void {
   if (s.phase === 'ended') return c.error(connId, 'not_allowed', 'The game is over');
   if (p.seat !== null) return c.error(connId, 'not_allowed', 'You are already seated');
   if (playerAtSeat(s, seat)) return c.error(connId, 'seat_taken', 'That seat is taken');
-  if (s.settings.seatApproval && p.id !== s.hostId) {
+  // Someone the host removed cannot simply sit straight back down.
+  if ((s.settings.seatApproval || p.kicked) && p.id !== s.hostId) {
     s.seatRequests = s.seatRequests.filter((r) => r.playerId !== p.id);
     s.seatRequests.push({ playerId: p.id, seat });
     c.log('system', `${p.name} asked to sit in seat ${seat + 1}`);

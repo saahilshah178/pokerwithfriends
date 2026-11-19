@@ -134,6 +134,12 @@ export interface PlayerView {
   rebuys: number;
   /** Finishing place once eliminated in a no-rebuy game (1 = winner). */
   place: number | null;
+  /**
+   * Seated and ready to play, but not dealt in until the big blind reaches
+   * their seat. Happens to players who join or come back in the middle of an
+   * orbit, so that nobody skips the big blind and nobody else pays it twice.
+   */
+  waitingForBigBlind: boolean;
 }
 
 export type ActionType = 'fold' | 'check' | 'call' | 'bet' | 'raise';

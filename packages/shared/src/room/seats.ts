@@ -8,6 +8,7 @@ export function sitPlayer(c: Ctx, p: PlayerRec, seat: number): void {
   p.seat = seat;
   p.away = false;
   p.leaving = null;
+  p.kicked = false;
   p.timeouts = 0;
   if (!p.boughtIn) {
     // A new entrant: everyone already eliminated finishes one place lower.
@@ -49,6 +50,7 @@ export function leaveSeat(c: Ctx, p: PlayerRec, kicked: boolean): void {
     p.removed = true;
     c.log('system', `${p.name} was removed from the table`);
   } else if (seat !== null) {
+    if (kicked) p.kicked = true;
     c.log('system', `${p.name} left seat ${seat + 1}${kicked ? ' (removed by the host)' : ''}`);
   }
   c.touch();

@@ -45,6 +45,8 @@ export interface PlayerRec {
   cashOut: number;
   /** A kicked bot: gone from the room but its ledger row stays. */
   removed: boolean;
+  /** Removed from their seat by the host: sitting again needs the host's approval. */
+  kicked: boolean;
   /** Stood up or was kicked while dealt into a live hand: leaves the seat when it ends. */
   leaving: 'stand' | 'kick' | null;
   /** Host `setStack` waiting for the live hand to end. */
@@ -191,6 +193,7 @@ export function newPlayer(id: string, token: string | null, name: string): Playe
     buyIn: 0,
     cashOut: 0,
     removed: false,
+    kicked: false,
     leaving: null,
     pendingStack: null,
     timeouts: 0,

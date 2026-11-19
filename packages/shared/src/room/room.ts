@@ -3,7 +3,7 @@ import { PROTOCOL_VERSION, type ErrorCode, type GameEvent, type LogEntry, type R
 import { handleClientMessage } from './client';
 import { CHAT_HISTORY, DEFAULT_PLAYER_NAME, RECENT_LOG, TOKEN_MAX_LENGTH, TOKEN_MIN_LENGTH, WELCOME_LOG } from './constants';
 import { pump } from './flow';
-import { cleanName } from './format';
+import { cleanName, uniqueName } from './format';
 import { dropIfGone } from './seats';
 import { handLive, newPlayer, randomId, type Ctx, type RoomState } from './state';
 import type { Outgoing, RoomApi, RoomDeps, RoomSnapshot } from './types';
@@ -135,11 +135,12 @@ export class Room implements RoomApi, Ctx {
     const previous = s.conns.find((cn) => cn.id === connId);
     if (previous) s.conns = s.conns.filter((cn) => cn !== previous);
     const name = cleanName(m.name);
+    const otherNames = s.players.filter((q) => !q.removed && q !== p).map((q) => q.name);
     if (!p) {
-      p = newPlayer(randomId(this, 'p'), token, name || DEFAULT_PLAYER_NAME);
+      p = newPlayer(randomId(this, 'p'), token, uniqueName(name || DEFAULT_PLAYER_NAME, otherNames));
       s.players.push(p);
     } else if (name) {
-      p.name = name;
+      p.name = uniqueName(name, otherNames);
     }
     s.conns.push({ id: connId, playerId: p.id });
     if (previous && previous.playerId !== p.id) {

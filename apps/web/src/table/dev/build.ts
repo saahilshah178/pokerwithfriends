@@ -36,6 +36,7 @@ export function player(id: string, name: string, seat: number | null, stack: num
     botLevel: null,
     timeChips: 2,
     rebuys: 0,
+    waitingForBigBlind: false,
     place: null,
     ...extra,
   };

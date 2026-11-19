@@ -411,13 +411,21 @@ function bigBlindSeat(seats: number[], button: number): number {
  * again.
  */
 function seatingFor(c: Ctx, eligible: PlayerRec[]): { players: PlayerRec[]; button: number } {
-  const s = c.s;
+  const next = nextSeating(c.s, eligible);
+  if (next) return next;
+  const seats = eligible.map((p) => p.seat!).sort((a, b) => a - b);
+  return { players: eligible, button: seats[c.deps.randomInt(seats.length)] ?? seats[0]! };
+}
+
+/**
+ * The seating for the next deal given the hand before it, or null for the
+ * first hand of a game (when the button is drawn at random and everyone plays).
+ * Pure, so views can use it to tell a player they are waiting for the big blind.
+ */
+export function nextSeating(s: RoomState, eligible: PlayerRec[]): { players: PlayerRec[]; button: number } | null {
   const prev = s.hand?.state ?? null;
   const sorted = (ps: PlayerRec[]) => ps.map((p) => p.seat!).sort((a, b) => a - b);
-  if (s.buttonSeat === null || prev === null) {
-    const seats = sorted(eligible);
-    return { players: eligible, button: seats[c.deps.randomInt(seats.length)] ?? seats[0]! };
-  }
+  if (s.buttonSeat === null || prev === null) return null;
   const prevButton = s.buttonSeat;
   const wasDealt = new Set(prev.seats.map((x) => x.playerId));
   let dealt = eligible.filter((p) => wasDealt.has(p.id));

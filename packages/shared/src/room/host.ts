@@ -4,7 +4,7 @@ import { BOT_NAMES } from '../bots';
 import type { BotLevel } from '../protocol';
 import { applySettingsPatch, SETTINGS_LIMITS } from '../settings';
 import { MAX_BLIND_LEVEL, MAX_STACK } from './constants';
-import { blindsText, cleanName, describeSettingsChanges, fmtChips } from './format';
+import { blindsText, cleanName, describeSettingsChanges, fmtChips, uniqueName } from './format';
 import { endGame, resetBlindProgress } from './flow';
 import { applyStack, canRebuy, dropIfGone, grantRebuy, rebuyAllowed, sitPlayer, standPlayer } from './seats';
 import {
@@ -160,6 +160,7 @@ export function handleHostCommand(c: Ctx, connId: string, p: PlayerRec, m: Msg):
       const t = target();
       if (!t) return;
       if (!isInt(m.stack) || m.stack < 0 || m.stack > MAX_STACK) return bad('Invalid stack');
+      if (s.phase === 'ended') return notAllowed('The game is over. Start a new game to change stacks.');
       if (!t.boughtIn) return notAllowed('That player has not bought in');
       if (inLiveHand(s, t.id)) {
         t.pendingStack = m.stack;
@@ -314,6 +315,7 @@ function addBot(c: Ctx, connId: string, m: Msg): void {
   }
   const inUse = new Set(s.players.filter((q) => !q.removed).map((q) => q.name));
   let name = cleanName(m.name);
+  if (name) name = uniqueName(name, [...inUse]);
   if (!name) {
     name = BOT_NAMES.find((n) => !inUse.has(n)) ?? '';
     for (let k = 1; !name; k++) if (!inUse.has(`Bot ${k}`)) name = `Bot ${k}`;

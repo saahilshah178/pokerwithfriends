@@ -12,7 +12,7 @@ import type {
   SeatRequestView,
   YouView,
 } from '../protocol';
-import { blindElapsed } from './flow';
+import { blindElapsed, eligiblePlayers, nextSeating } from './flow';
 import { canRebuy } from './seats';
 import {
   handLive,
@@ -60,6 +60,13 @@ function blindsView(s: RoomState, now: number): BlindsView {
 export type SharedView = Omit<RoomView, 'you' | 'hand'>;
 
 export function sharedView(s: RoomState, now: number): SharedView {
+  // Players who could play but will sit out the next deal until the big blind reaches them.
+  const waiting = new Set<string>();
+  if (s.phase === 'running' || s.phase === 'paused') {
+    const eligible = eligiblePlayers(s);
+    const next = eligible.length >= 2 ? nextSeating(s, eligible) : null;
+    if (next) for (const p of eligible) if (!next.players.includes(p)) waiting.add(p.id);
+  }
   const players: PlayerView[] = s.players
     .filter((p) => !p.removed && (p.seat !== null || p.id === s.hostId || isConnected(s, p)))
     .map((p) => ({
@@ -74,6 +81,7 @@ export function sharedView(s: RoomState, now: number): SharedView {
       timeChips: p.timeChips,
       rebuys: p.rebuys,
       place: p.place,
+      waitingForBigBlind: waiting.has(p.id),
     }));
   const seats: (string | null)[] = Array.from({ length: s.settings.maxSeats }, () => null);
   for (const p of s.players) if (p.seat !== null && !p.removed && p.seat < seats.length) seats[p.seat] = p.id;

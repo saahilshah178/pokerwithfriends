@@ -25,6 +25,17 @@ export function fmtChips(n: number): string {
 }
 
 /** Collapse whitespace, drop control characters, trim and cap the length. */
+/** `name`, or `name 2`, `name 3` …, so that no two people at a table share a name. */
+export function uniqueName(name: string, taken: readonly string[]): string {
+  const used = new Set(taken.map((n) => n.toLowerCase()));
+  if (!used.has(name.toLowerCase())) return name;
+  for (let k = 2; ; k++) {
+    const suffix = ` ${k}`;
+    const candidate = name.slice(0, MAX_NAME_LENGTH - suffix.length).trimEnd() + suffix;
+    if (!used.has(candidate.toLowerCase())) return candidate;
+  }
+}
+
 export function cleanName(raw: unknown): string {
   if (typeof raw !== 'string') return '';
   return raw
