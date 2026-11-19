@@ -20,18 +20,18 @@ import {
   HANDS_PAGE_DEFAULT,
   HANDS_PAGE_MAX,
   MAX_EMOTE_LENGTH,
+  RABBIT_VIEW_MS,
+  SHOW_VIEW_MS,
 } from './constants';
-import { cleanName, fmtChips, logHandEvent, uniqueName } from './format';
+import { fmtChips } from './format';
 import { applyStep, storeHandRecord } from './flow';
 import { handleHostCommand } from './host';
-import { requestRebuy, sitPlayer, standPlayer } from './seats';
+import { sitPlayer, standPlayer } from './seats';
 import { findPlayer, handLive, handSeatOf, playerAtSeat, type Ctx, type PlayerRec } from './state';
 import { isInt, type Msg } from './validate';
 
 export function handleClientMessage(c: Ctx, connId: string, p: PlayerRec, m: Msg): void {
   switch (m.type) {
-    case 'setName':
-      return setName(c, connId, p, m);
     case 'sit':
       return sit(c, connId, p, m);
     case 'cancelSit':
@@ -41,9 +41,6 @@ export function handleClientMessage(c: Ctx, connId: string, p: PlayerRec, m: Msg
       return standPlayer(c, p, false);
     case 'away':
       return away(c, connId, p, m);
-    case 'rebuy':
-      if (!requestRebuy(c, p)) c.error(connId, 'not_allowed', 'You cannot rebuy right now');
-      return;
     case 'act':
       return act(c, connId, p, m);
     case 'timeChip':
@@ -62,27 +59,11 @@ export function handleClientMessage(c: Ctx, connId: string, p: PlayerRec, m: Msg
       return getHands(c, connId, p, m);
     case 'getHand':
       return getHand(c, connId, p, m);
-    case 'getLog':
-      c.send(connId, { type: 'fullLog', entries: c.deps.store.readLog() });
-      return;
     case 'host':
       return handleHostCommand(c, connId, p, m);
     default:
       return c.error(connId, 'bad_request', 'Unknown message type');
   }
-}
-
-function setName(c: Ctx, connId: string, p: PlayerRec, m: Msg): void {
-  const cleaned = cleanName(m.name);
-  if (!cleaned) return c.error(connId, 'bad_request', 'Name must not be empty');
-  const name = uniqueName(
-    cleaned,
-    c.s.players.filter((q) => !q.removed && q !== p).map((q) => q.name),
-  );
-  if (name === p.name) return;
-  c.log('system', `${p.name} is now known as ${name}`);
-  p.name = name;
-  c.touch();
 }
 
 function sit(c: Ctx, connId: string, p: PlayerRec, m: Msg): void {
@@ -96,7 +77,6 @@ function sit(c: Ctx, connId: string, p: PlayerRec, m: Msg): void {
   if ((s.settings.seatApproval || p.kicked) && p.id !== s.hostId) {
     s.seatRequests = s.seatRequests.filter((r) => r.playerId !== p.id);
     s.seatRequests.push({ playerId: p.id, seat });
-    c.log('system', `${p.name} asked to sit in seat ${seat + 1}`);
     c.touch();
     return;
   }
@@ -116,7 +96,6 @@ function away(c: Ctx, connId: string, p: PlayerRec, m: Msg): void {
   p.timeouts = 0;
   if (p.away === m.away) return;
   p.away = m.away;
-  c.log('system', p.away ? `${p.name} is away` : `${p.name} is back`);
   c.touch();
 }
 
@@ -164,19 +143,22 @@ function timeChip(c: Ctx, connId: string, p: PlayerRec): void {
   h.deadline += extra;
   h.totalMs = (h.totalMs ?? 0) + extra;
   c.event({ t: 'timeChip', seat });
-  c.log('action', `${p.name} uses a time chip (+${s.settings.timeChipSec}s)`, h.state.n);
   c.touch();
 }
 
-/** Apply a transition on a completed hand (show / rabbit) and refresh its stored record. */
-function afterHandStep(c: Ctx, r: StepResult): boolean {
-  if (!r.ok || !c.s.hand) return false;
-  c.s.hand.state = r.state;
-  for (const e of r.events) {
-    c.event(e);
-    logHandEvent(c, e, r.state);
-  }
+/**
+ * Apply a transition on a completed hand (show / rabbit), refresh its stored
+ * record and keep the next deal at least `viewMs` away so everyone can look
+ * at the cards. The deal is only ever pushed back, never brought forward.
+ */
+function afterHandStep(c: Ctx, r: StepResult, viewMs: number): boolean {
+  const s = c.s;
+  if (!r.ok || !s.hand) return false;
+  s.hand.state = r.state;
+  for (const e of r.events) c.event(e);
   storeHandRecord(c);
+  s.dealNotBefore = Math.max(s.dealNotBefore, c.now + viewMs);
+  if (s.nextHandAt !== null) s.nextHandAt = Math.max(s.nextHandAt, s.dealNotBefore);
   c.touch();
   return true;
 }
@@ -190,7 +172,7 @@ function show(c: Ctx, connId: string, p: PlayerRec, m: Msg): void {
   if (!s.settings.allowShowCards || !h || h.state.waiting.kind !== 'complete' || seat === null) {
     return c.error(connId, 'not_allowed', 'You cannot show cards now');
   }
-  if (!afterHandStep(c, showCards(h.state, seat, which))) c.error(connId, 'not_allowed', 'Those cards are already shown');
+  if (!afterHandStep(c, showCards(h.state, seat, which), SHOW_VIEW_MS)) c.error(connId, 'not_allowed', 'Those cards are already shown');
 }
 
 function rabbit(c: Ctx, connId: string, p: PlayerRec): void {
@@ -200,7 +182,7 @@ function rabbit(c: Ctx, connId: string, p: PlayerRec): void {
   if (!s.settings.rabbitHunt || !h || seat === null || !canRabbitHunt(h.state)) {
     return c.error(connId, 'not_allowed', 'No rabbit hunt possible');
   }
-  afterHandStep(c, rabbitHunt(h.state));
+  afterHandStep(c, rabbitHunt(h.state), RABBIT_VIEW_MS);
 }
 
 function ritVote(c: Ctx, connId: string, p: PlayerRec, m: Msg): void {
@@ -261,6 +243,7 @@ function parseRecord(json: string): StoredHandRecord | null {
 }
 
 function getHands(c: Ctx, connId: string, p: PlayerRec, m: Msg): void {
+  if (!c.s.settings.handHistory) return c.error(connId, 'not_allowed', 'Hand history is turned off');
   let before: number | null = null;
   if (m.before !== undefined && m.before !== null) {
     if (!isInt(m.before) || m.before < 1) return c.error(connId, 'bad_request', '`before` must be a hand number');
@@ -281,6 +264,7 @@ function getHands(c: Ctx, connId: string, p: PlayerRec, m: Msg): void {
 }
 
 function getHand(c: Ctx, connId: string, p: PlayerRec, m: Msg): void {
+  if (!c.s.settings.handHistory) return c.error(connId, 'not_allowed', 'Hand history is turned off');
   if (!isInt(m.n) || m.n < 1) return c.error(connId, 'bad_request', '`n` must be a hand number');
   const raw = c.deps.store.getHand(m.n);
   const record = raw === null ? null : parseRecord(raw);

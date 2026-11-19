@@ -13,7 +13,6 @@ import type {
   YouView,
 } from '../protocol';
 import { blindElapsed, eligiblePlayers, nextSeating } from './flow';
-import { canRebuy } from './seats';
 import {
   handLive,
   handSeatOf,
@@ -113,12 +112,12 @@ export function sharedView(s: RoomState, now: number): SharedView {
     players,
     seats,
     seatRequests,
-    rebuyRequests: s.rebuyRequests.slice(),
     blinds: blindsView(s, now),
     handCount: s.handCount,
     nextHandAt: s.nextHandAt,
     ledger,
-    stats: JSON.parse(JSON.stringify(s.stats)) as RoomView['stats'],
+    // Counted all along, so turning stats on mid-game shows complete numbers.
+    stats: s.settings.stats ? (JSON.parse(JSON.stringify(s.stats)) as RoomView['stats']) : {},
     result: s.result ? (JSON.parse(JSON.stringify(s.result)) as RoomView['result']) : null,
   };
 }
@@ -165,9 +164,7 @@ export function youView(s: RoomState, p: PlayerRec): YouView {
     canShow: !!st && hs !== null && complete && s.settings.allowShowCards && canShowCards(st, hs),
     shownCards: shownCardsOf(s, hs),
     canRabbit: !!st && hs !== null && complete && s.settings.rabbitHunt && canRabbitHunt(st),
-    canRebuy: canRebuy(s, p),
     seatRequested: s.seatRequests.some((r) => r.playerId === p.id),
-    rebuyRequested: s.rebuyRequests.includes(p.id),
   };
 }
 

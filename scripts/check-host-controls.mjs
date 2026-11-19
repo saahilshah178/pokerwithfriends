@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
  * Checks the host-control features end to end against a running room server:
- * host-only settings, starting stack, the per-turn timer, time chips, and
- * blinds that keep increasing after a set number of hands.
+ * host-only settings, starting stack, the per-turn timer, time chips, blinds
+ * that keep increasing after a set number of hands, host restocks, fixed
+ * names, and the stats / hand-history switches.
  *
  *   node scripts/check-host-controls.mjs --server http://localhost:8787
  */
@@ -24,6 +25,7 @@ class Client {
     this.view = null;
     this.errors = [];
     this.events = [];
+    this.notices = [];
     this.autoplay = true;
     this.acted = '';
   }
@@ -43,6 +45,7 @@ class Client {
         } else if (message.type === 'state') {
           this.view = message.view;
           this.events.push(...message.events);
+          for (const e of message.events) if (e.t === 'notice') this.notices.push(e.text);
           this.onState();
         } else if (message.type === 'error') {
           this.errors.push(message.code);
@@ -183,11 +186,18 @@ async function main() {
 
   // ── Blinds keep increasing every 2 hands ──
   const seen = new Map();
+  const restocked = new Map();
   const start = Date.now();
   while (host.view.handCount < 8 && Date.now() - start < 120_000 && host.view.phase === 'running') {
     const h = host.view.hand;
     if (h && !seen.has(h.n)) seen.set(h.n, `${h.sb}/${h.bb}`);
-    for (const client of [host, guest]) if (client.view.you.canRebuy) client.send({ type: 'rebuy' });
+    // Nobody rebuys by themselves: the host restocks whoever busts so the game goes on.
+    for (const p of host.view.players) {
+      if (p.status === 'busted' && Date.now() - (restocked.get(p.id) ?? 0) > 1500) {
+        restocked.set(p.id, Date.now());
+        host.send({ type: 'host', cmd: 'restock', playerId: p.id });
+      }
+    }
     await sleep(50);
   }
   const blindsByHand = [...seen.entries()].sort((a, b) => a[0] - b[0]);
@@ -202,6 +212,52 @@ async function main() {
   host.send({ type: 'host', cmd: 'setBlindLevel', level: 1 });
   await until(() => host.view.blinds.level === 1, 'manual blind level change');
   check(host.view.blinds.sb === 5 && host.view.blinds.bb === 10, 'the host can set the blind level by hand');
+
+  // ── Restocks: only the host, only for a busted player ──
+  host.send({ type: 'host', cmd: 'stopAfterHand', value: true });
+  await until(() => host.view.phase === 'paused' && (!host.view.hand || host.view.hand.stage === 'complete'), 'the game to pause');
+  for (const p of host.view.players) if (p.status === 'busted') host.send({ type: 'host', cmd: 'restock', playerId: p.id });
+  await until(() => host.view.players.every((p) => p.status !== 'busted'), 'leftover busts restocked');
+  host.send({ type: 'host', cmd: 'setStack', playerId: guest.view.you.playerId, stack: 0 });
+  await until(() => guest.me.status === 'busted', 'the guest to be busted');
+  check(guest.me.status === 'busted' && guest.me.seat === 1, 'a busted player keeps their seat with status busted');
+  const guestErrors = guest.errors.length;
+  guest.send({ type: 'host', cmd: 'restock', playerId: guest.view.you.playerId });
+  await sleep(400);
+  check(guest.errors.slice(guestErrors).join() === 'not_host', `a guest cannot restock (${guest.errors.slice(guestErrors).join()})`);
+  check(guest.me.stack === 0, 'and gets no chips');
+  const amount = host.view.settings.rebuyAmount;
+  const rowBefore = host.view.ledger.find((r) => r.playerId === guest.view.you.playerId);
+  host.notices = [];
+  host.send({ type: 'host', cmd: 'restock', playerId: guest.view.you.playerId });
+  await until(() => guest.me.stack === amount, 'the restock');
+  const rowAfter = host.view.ledger.find((r) => r.playerId === guest.view.you.playerId);
+  check(guest.me.status === 'active' && guest.me.rebuys === rowBefore.rebuys + 1, `the host restocks a busted player with ${amount}`);
+  check(rowAfter.buyIn === rowBefore.buyIn + amount, 'the restock is added to their buy-in');
+  check(host.notices.includes(`Guest was restocked with ${amount.toLocaleString('en-US')}`), `everyone is told (${host.notices.join(' | ')})`);
+  check(host.view.ledger.reduce((total, row) => total + row.net, 0) === 0, 'the ledger still balances to zero');
+  host.send({ type: 'host', cmd: 'restock', playerId: guest.view.you.playerId });
+  await sleep(300);
+  check(host.errors.at(-1) === 'not_allowed', 'a player with chips cannot be restocked');
+
+  // ── Names cannot be changed ──
+  // The only way left to try: a hello from the same device with another name.
+  const renamer = new Client('Renamed', code, guest.token);
+  await renamer.connect();
+  await sleep(400);
+  check(renamer.view.you.playerId === guest.view.you.playerId, 'a second tab is the same player');
+  check(guest.me.name === 'Guest' && host.view.players.every((p) => p.name !== 'Renamed'), 'a rename attempt changes nothing');
+  renamer.socket.close();
+
+  // ── Stats and hand history can be turned off ──
+  check(Object.keys(host.view.stats).length > 0, 'stats are shown by default');
+  host.send({ type: 'host', cmd: 'updateSettings', patch: { stats: false, handHistory: false } });
+  await until(() => host.view.settings.stats === false && host.view.settings.handHistory === false, 'stats and history off');
+  check(Object.keys(guest.view.stats).length === 0, 'with stats off view.stats is empty');
+  const historyErrors = guest.errors.length;
+  guest.send({ type: 'getHands' });
+  await sleep(400);
+  check(guest.errors.slice(historyErrors).includes('not_allowed'), 'with hand history off getHands is refused');
 
   host.socket.close();
   guest.socket.close();

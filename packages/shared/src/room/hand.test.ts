@@ -15,13 +15,6 @@ function eventsSince(h: Harness, conn: string, from: number): GameEvent[] {
     .flatMap((m) => (m.type === 'state' ? m.events : []));
 }
 
-function logSince(h: Harness, conn: string, from: number): string[] {
-  return h
-    .messages(conn)
-    .slice(from)
-    .flatMap((m) => (m.type === 'state' ? m.log.map((e) => e.text) : []));
-}
-
 /** Check or call for whoever is to act until the hand is over. */
 function checkDown(h: Harness, conns: string[], untilN?: number): void {
   const n = untilN ?? h.state.hand!.state.n;
@@ -58,9 +51,6 @@ describe('a full hand, message by message', () => {
     expect(hand).toMatchObject({ n: 1, stage: 'betting', street: 'preflop', sb: 10, bb: 20, ante: 0 });
     expect(v.nextHandAt).toBeNull();
     expect(eventsSince(h, 'h', mark).map((e) => e.t)).toEqual(['handStart', 'post', 'post', 'deal']);
-    const logs = logSince(h, 'h', mark);
-    expect(logs[0]).toMatch(/^-- Hand #1 -- Dealer: (Host|P1|P2)\. Blinds 10\/20$/);
-    expect(logs.slice(1)).toEqual([expect.stringMatching(/posts the small blind of 10$/), expect.stringMatching(/posts the big blind of 20$/)]);
 
     // Three players: the button acts first preflop.
     expect(hand.toAct).toBe(hand.buttonSeat);
@@ -96,7 +86,6 @@ describe('a full hand, message by message', () => {
     const m2 = h.messages('h').length;
     h.actFor(actor, 'raise', 60);
     expect(eventsSince(h, 'h', m2)).toEqual([{ t: 'action', seat: hand.toAct, action: 'raise', amount: 60, allIn: false, auto: false }]);
-    expect(logSince(h, 'h', m2)).toEqual([expect.stringMatching(/ raises to 60$/)]);
     const next = h.view('h').hand!;
     expect(next.actionDeadline).toBe(h.now + 20_000);
     expect(next.currentBet).toBe(60);
@@ -120,7 +109,6 @@ describe('a full hand, message by message', () => {
     expect(flop.street).toBe('flop');
     expect(flop.boards[0]).toHaveLength(3);
     expect(eventsSince(h, 'h', m4)).toEqual([{ t: 'street', street: 'flop', board: 0, cards: flop.boards[0] }]);
-    expect(logSince(h, 'h', m4)[0]).toMatch(/^Flop: \[[0-9JQKA]+[♠♥♦♣], [0-9JQKA]+[♠♥♦♣], [0-9JQKA]+[♠♥♦♣]\]$/);
     expect(flop.seats.every((s) => s.lastAction === null && s.bet === 0)).toBe(true);
 
     // Check it down to the river; the showdown waits SHOWDOWN_DELAY_MS.
@@ -139,9 +127,8 @@ describe('a full hand, message by message', () => {
     const ev = eventsSince(h, 'h', m5).map((e) => e.t);
     expect(ev).toContain('win');
     expect(ev.at(-1)).toBe('handEnd');
-    const lines = logSince(h, 'h', m5);
-    expect(lines.some((l) => / wins \d+ from the pot with /.test(l))).toBe(true);
-    expect(lines.at(-1)).toBe('-- End of hand #1 --');
+    // Ordinary play never produces notices.
+    expect(eventsSince(h, 'h', 0).some((e) => e.t === 'notice')).toBe(false);
     // Shown cards are visible to everyone; the winner's results match the view.
     const res = done.hand!.results!;
     expect(res.reduce((a, r) => a + r.amount, 0)).toBe(180);
@@ -206,8 +193,6 @@ describe('timeouts, away and time chips', () => {
     expect(timeouts).toBe(2);
     const p2 = h.view('h').players.find((p) => p.id === sleeper)!;
     expect(p2.status).toBe('away');
-    expect(h.state.log.some((e) => e.text === 'P2 is away (timed out 2 times in a row)')).toBe(true);
-    expect(h.state.log.some((e) => / \(auto\)$/.test(e.text))).toBe(true);
     // Away players are not dealt in.
     checkDown(h, conns);
     h.until(() => h.state.hand!.state.n > h.state.handCount);

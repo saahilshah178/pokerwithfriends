@@ -33,11 +33,11 @@ import {
   SHOWDOWN_DELAY_MS,
   STREET_DELAY_MS,
 } from './constants';
-import { blindsText, fmtChips, logHandEvent } from './format';
-import { applyStack, grantRebuy, leaveSeat, rebuyAllowed } from './seats';
+import { applyStack, leaveSeat } from './seats';
 import {
   emptyStats,
   handLive,
+  inLiveHand,
   isConnected,
   levelBlinds,
   playerOfHandSeat,
@@ -124,7 +124,6 @@ function levelUpIfDue(c: Ctx): void {
   const lvl = levelBlinds(s.settings, bp.level);
   const e = { t: 'blindsUp', level: bp.level + 1, sb: lvl.sb, bb: lvl.bb, ante: lvl.ante } as const;
   c.event(e);
-  c.log('blinds', `Blinds are up: level ${bp.level + 1}, ${blindsText(lvl.sb, lvl.bb, lvl.ante)}`);
   c.touch();
 }
 
@@ -174,7 +173,7 @@ function syncSchedule(c: Ctx): void {
   }
   if (canDeal(s)) {
     if (s.nextHandAt === null) {
-      s.nextHandAt = c.now + DEAL_RESUME_DELAY_MS;
+      s.nextHandAt = Math.max(c.now + DEAL_RESUME_DELAY_MS, s.dealNotBefore);
       c.touch();
     }
   } else if (s.nextHandAt !== null) {
@@ -209,7 +208,6 @@ function step(c: Ctx): boolean {
         if (limit > 0 && p.timeouts >= limit && !p.away) {
           p.away = true;
           p.timeouts = 0;
-          c.log('system', `${p.name} is away (timed out ${limit} time${limit === 1 ? '' : 's'} in a row)`);
         }
       }
       return ok;
@@ -236,16 +234,13 @@ function step(c: Ctx): boolean {
   return false;
 }
 
-/** Take a successful engine transition: events, log lines, timers, completion. */
+/** Take a successful engine transition: events, timers, completion. */
 export function applyStep(c: Ctx, r: StepResult): boolean {
   if (!r.ok) return false;
   const h = c.s.hand!;
   const prev = h.state.waiting;
   h.state = r.state;
-  for (const e of r.events) {
-    c.event(e);
-    logHandEvent(c, e, r.state);
-  }
+  for (const e of r.events) c.event(e);
   c.touch();
   onTransition(c, prev);
   if (r.state.waiting.kind === 'complete') finishHand(c);
@@ -488,12 +483,7 @@ export function deal(c: Ctx): void {
   s.buttonSeat = button;
   s.nextHandAt = null;
   if (!s.blinds.orbit) s.blinds.orbit = { size: players.length, done: 0 };
-  const dealer = players.find((p) => p.seat === button)!;
-  c.log('hand', `-- Hand #${n} -- Dealer: ${dealer.name}. Blinds ${blindsText(lvl.sb, lvl.bb, lvl.ante)}`, n);
-  for (const e of events) {
-    c.event(e);
-    logHandEvent(c, e, state);
-  }
+  for (const e of events) c.event(e);
   c.touch();
   onTransition(c, { kind: 'complete' });
 }
@@ -525,10 +515,10 @@ function updateStats(s: RoomState, st: HandState): void {
   }
 }
 
-/** Store (or re-store after a show / rabbit hunt) the record of the current hand. */
+/** Store (or re-store after a show / rabbit hunt) the record of the current hand, when hand history is on. */
 export function storeHandRecord(c: Ctx): void {
   const h = c.s.hand;
-  if (!h || h.state.waiting.kind !== 'complete') return;
+  if (!c.s.settings.handHistory || !h || h.state.waiting.kind !== 'complete') return;
   const record = buildHandRecord(h.state, {
     names: h.names,
     startedAt: h.startedAt,
@@ -536,12 +526,6 @@ export function storeHandRecord(c: Ctx): void {
     level: h.level,
   });
   c.deps.store.putHand(h.state.n, JSON.stringify(record));
-}
-
-function ordinal(n: number): string {
-  const v = n % 100;
-  if (v >= 11 && v <= 13) return `${n}th`;
-  return `${n}${n % 10 === 1 ? 'st' : n % 10 === 2 ? 'nd' : n % 10 === 3 ? 'rd' : 'th'}`;
 }
 
 function finishHand(c: Ctx): void {
@@ -592,42 +576,50 @@ function finishHand(c: Ctx): void {
   else if (s.settings.rebuy === 'off' && seatedPlayers(s).filter((p) => p.stack > 0).length <= 1) endGame(c);
   else if (s.stopAfterHand) {
     s.stopAfterHand = false;
-    if (s.phase === 'running') {
-      s.phase = 'paused';
-      c.log('system', 'The game is paused');
-    }
+    if (s.phase === 'running') s.phase = 'paused';
   }
   if (s.phase === 'running') {
-    s.nextHandAt = c.now + s.settings.nextHandDelaySec * 1000 + (st.runTwice ? RUN_TWICE_EXTRA_DELAY_MS : 0);
+    const delay = s.settings.nextHandDelaySec * 1000 + (st.runTwice ? RUN_TWICE_EXTRA_DELAY_MS : 0);
+    s.nextHandAt = Math.max(c.now + delay, s.dealNotBefore);
   }
   c.touch();
 }
 
+/**
+ * In an elimination game ('off'), players who just busted get their finishing
+ * places. With 'host' they stay seated with no chips until the host restocks them.
+ */
 function handleBusts(c: Ctx, st: HandState): void {
   const s = c.s;
+  if (s.settings.rebuy !== 'off') return;
   const busted = st.seats
-    .map((hs) => ({ hs, p: s.players.find((q) => q.id === hs.playerId) }))
-    .filter((x): x is { hs: (typeof st.seats)[number]; p: PlayerRec } => !!x.p && x.p.seat !== null && !x.p.removed && x.p.stack === 0);
-  if (busted.length === 0) return;
-  if (s.settings.rebuy === 'off') {
-    const fresh = busted.filter((x) => x.p.place === null).sort((a, b) => b.hs.startStack - a.hs.startStack || a.hs.seat - b.hs.seat);
-    const alive = s.players.filter((p) => p.boughtIn && p.stack > 0).length;
-    fresh.forEach((x, i) => {
-      x.p.place = alive + 1 + i;
-      c.log('system', `${x.p.name} is out in ${ordinal(x.p.place)} place`);
-    });
-    return;
+    .map((hs) => ({ startStack: hs.startStack, seat: hs.seat, p: s.players.find((q) => q.id === hs.playerId) }))
+    .filter((x): x is { startStack: number; seat: number; p: PlayerRec } => !!x.p && x.p.seat !== null && !x.p.removed && x.p.stack === 0);
+  assignPlaces(s, busted);
+}
+
+/** Places for newly eliminated players: bigger starting stacks finish ahead, then lower seats. */
+function assignPlaces(s: RoomState, busted: { startStack: number; seat: number; p: PlayerRec }[]): void {
+  const fresh = busted.filter((x) => x.p.place === null).sort((a, b) => b.startStack - a.startStack || a.seat - b.seat);
+  const alive = s.players.filter((p) => p.boughtIn && p.stack > 0).length;
+  fresh.forEach((x, i) => (x.p.place = alive + 1 + i));
+}
+
+/**
+ * The host switched to an elimination game mid-game: busted players who were
+ * waiting for a restock are out (in seat order), and if only one player has
+ * chips left the game is over (now, or when the live hand ends).
+ */
+export function settleEliminations(c: Ctx): void {
+  const s = c.s;
+  const busted = seatedPlayers(s)
+    .filter((p) => p.stack === 0 && p.pendingStack === null && !inLiveHand(s, p.id))
+    .map((p) => ({ startStack: 0, seat: p.seat!, p }));
+  if (busted.some((x) => x.p.place === null)) {
+    assignPlaces(s, busted);
+    c.touch();
   }
-  for (const { p } of busted) {
-    c.log('system', `${p.name} is out of chips`);
-    if (!p.isBot) continue;
-    if (s.settings.rebuy === 'auto') {
-      if (rebuyAllowed(s, p)) grantRebuy(c, p);
-    } else if (rebuyAllowed(s, p) && !s.rebuyRequests.includes(p.id)) {
-      s.rebuyRequests.push(p.id);
-      c.log('system', `${p.name} asked the host for a rebuy`);
-    }
-  }
+  if (!handLive(s) && seatedPlayers(s).filter((p) => p.stack > 0).length <= 1) endGame(c);
 }
 
 /** Phase 'ended' with final standings. */
@@ -653,9 +645,6 @@ export function endGame(c: Ctx): void {
   s.endAfterHand = false;
   s.stopAfterHand = false;
   s.nextHandAt = null;
-  s.rebuyRequests = [];
   s.result = { endedAt: c.now, standings };
-  const winner = standings[0];
-  c.log('system', winner ? `The game is over. ${winner.name} finishes first with ${fmtChips(winner.stack)}` : 'The game is over');
   c.touch();
 }

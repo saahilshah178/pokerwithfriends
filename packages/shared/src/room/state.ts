@@ -9,7 +9,6 @@ import type {
   ErrorCode,
   GameEvent,
   GameResult,
-  LogEntry,
   PlayerStats,
   RoomPhase,
   RoomSettings,
@@ -120,19 +119,17 @@ export interface RoomState {
   /** Authenticated connections (those that said hello). */
   conns: ConnRec[];
   seatRequests: { playerId: string; seat: number }[];
-  rebuyRequests: string[];
   hand: LiveHand | null;
   handCount: number;
   nextHandAt: number | null;
+  /** The next hand is not dealt before this time (people are looking at shown or rabbit-hunted cards). */
+  dealNotBefore: number;
   /** Button of the previous hand of this game. */
   buttonSeat: number | null;
   blinds: BlindProgress;
   stats: Record<string, PlayerStats>;
   result: GameResult | null;
   chat: ChatMessage[];
-  /** Recent log entries (capped); the full log lives in the store. */
-  log: LogEntry[];
-  nextLogId: number;
   nextChatId: number;
 }
 
@@ -145,11 +142,12 @@ export interface Ctx {
   /** Mark the visible state as changed (a `state` broadcast is due). */
   touch(): void;
   event(e: GameEvent): void;
-  log(kind: LogEntry['kind'], text: string, hand?: number | null): void;
+  /** A short toast for everyone, for the few things that happen off-screen (host actions). */
+  notice(text: string): void;
   /** Queue a message for one connection. */
   send(connId: string, message: ServerMessage): void;
   error(connId: string, code: ErrorCode, message: string): void;
-  /** Forget the game log (recent entries, unsent entries and the store, hands included): a new game. */
+  /** Forget the hand history in the store: a new game. */
   resetHistory(): void;
 }
 
@@ -216,17 +214,15 @@ export function initialState(code: string, settings: RoomSettings, now: number):
     players: [],
     conns: [],
     seatRequests: [],
-    rebuyRequests: [],
     hand: null,
     handCount: 0,
     nextHandAt: null,
+    dealNotBefore: 0,
     buttonSeat: null,
     blinds: emptyBlindProgress(),
     stats: {},
     result: null,
     chat: [],
-    log: [],
-    nextLogId: 1,
     nextChatId: 1,
   };
 }

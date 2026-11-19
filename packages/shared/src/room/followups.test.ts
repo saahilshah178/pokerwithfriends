@@ -127,15 +127,18 @@ describe('names', () => {
     h.connect('triplet', 'token-triplet-xyz', 'P1');
     expect(player(h, 'triplet').name).toBe('P1 3');
 
+    // setName no longer exists, and a hello with another name changes nothing.
     h.send('twin', { type: 'setName', name: 'Host' });
-    expect(player(h, 'twin').name).toBe('Host 2');
+    expect(h.errors('twin').at(-1)?.code).toBe('bad_request');
+    h.connect('twin2', 'token-twin-xyz', 'Host');
+    expect(player(h, 'twin').name).toBe('p1 2');
 
     // Reconnecting with your own name does not rename you.
     h.connect('p1b', 'token-p1-xyz', 'P1');
     expect(player(h, 'p1').name).toBe('P1');
 
     h.host({ cmd: 'addBot', level: 'easy', name: 'Host' });
-    expect(h.view('h').players.filter((p) => p.isBot).map((p) => p.name)).toEqual(['Host 3']);
+    expect(h.view('h').players.filter((p) => p.isBot).map((p) => p.name)).toEqual(['Host 2']);
   });
 
   it('stay within the length limit when a number is added', () => {

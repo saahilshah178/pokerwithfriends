@@ -76,8 +76,6 @@ describe('run it twice', () => {
     expect(done.hand!.results!.some((r) => r.board === 1)).toBe(true);
     expect(done.hand!.seats.every((s) => s.equity === null)).toBe(true);
     expect(done.nextHandAt).toBe(h.now + 2000 + RUN_TWICE_EXTRA_DELAY_MS);
-    expect(h.state.log.some((e) => e.text === 'Running it twice')).toBe(true);
-    expect(h.state.log.some((e) => e.text.startsWith('Flop (second board): '))).toBe(true);
   });
 
   it('no answer by the deadline counts as no; a "no" decides at once', () => {
@@ -159,7 +157,6 @@ describe('show cards and rabbit hunt', () => {
     const rabbit = h.view('spec').hand!.rabbit!;
     expect(rabbit).toHaveLength(5);
     expect(eventsOf(h, 'spec', m2)).toEqual([{ t: 'rabbit', cards: rabbit }]);
-    expect(h.state.log.at(-1)!.text).toMatch(/^Rabbit hunt: /);
     h.send(a, { type: 'rabbit' });
     expect(h.errors(a).at(-1)?.code).toBe('not_allowed');
     h.send('spec', { type: 'getHand', n });
@@ -240,26 +237,6 @@ describe('history, stats, log', () => {
     expect(h.errors('spec').at(-1)?.code).toBe('bad_request');
   });
 
-  it('getLog returns the full log from the store, beyond the recent cap', () => {
-    const conns = connsOf(2);
-    const h = setupTable({ others: 2, start: true });
-    foldHands(h, conns, 70);
-    expect(h.state.log.length).toBeLessThanOrEqual(300);
-    h.send('p1', { type: 'getLog' });
-    const full = h.last('p1', 'fullLog')!.entries;
-    expect(full.length).toBeGreaterThan(300);
-    expect(full.map((e) => e.id)).toEqual([...full.map((e) => e.id)].sort((x, y) => x - y));
-    expect(full.at(-1)!.id).toBe(h.state.log.at(-1)!.id);
-    const texts = full.map((e) => e.text);
-    expect(texts[0]).toBe('Host created the room');
-    expect(texts).toContain('The host started the game');
-    expect(texts.filter((t) => t.startsWith('-- Hand #')).length).toBe(70);
-    // Hand entries are tagged with their hand number; no hole-card codes in text.
-    expect(full.filter((e) => e.kind === 'action').every((e) => e.hand !== null)).toBe(true);
-    expect(texts.some((t) => /\b[2-9TJQKA][cdhs]\b/.test(t))).toBe(false);
-    expect(h.last('p1', 'welcome')!.log.length).toBeLessThanOrEqual(200);
-  });
-
   it('chat: limits, permissions and rate limiting; emotes', () => {
     const h = setupTable({ others: 1 });
     h.connect('spec', 'spectator-1', 'Spec');
@@ -306,7 +283,7 @@ describe('history, stats, log', () => {
     foldHands(h, conns, 60);
     const s = h.state;
     expect(s.chat.length).toBe(100);
-    expect(s.log.length).toBeLessThanOrEqual(300);
+    expect(s).not.toHaveProperty('log');
     expect(JSON.stringify(s).length).toBeLessThan(120_000);
     expect(JSON.stringify(s)).not.toContain('"actions"');
   });

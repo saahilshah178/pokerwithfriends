@@ -9,7 +9,7 @@ import { PROTOCOL_VERSION, type ClientMessage, type RoomSettings, type RoomView,
 import { createRoom, restoreRoom } from './index';
 import { MemoryRoomStore } from './memoryStore';
 import type { Room } from './room';
-import type { RoomState } from './state';
+import { inLiveHand, type RoomState } from './state';
 import type { Outgoing, RoomApi, RoomDeps, RoomSnapshot } from './types';
 
 export const HOST_TOKEN = 'host-token-000';
@@ -304,4 +304,18 @@ export function untilActor(h: Harness, conns: string[]): string {
   let actor: string | null = null;
   h.until(() => (actor = actorConn(h, conns)) !== null);
   return actor!;
+}
+
+/** Seated players with no chips the host could restock right now. */
+export function restockable(h: Harness): string[] {
+  const s = h.state;
+  if (s.settings.rebuy !== 'host' || s.phase === 'ended') return [];
+  return s.players
+    .filter((p) => !p.removed && p.seat !== null && p.stack === 0 && p.pendingStack === null && !inLiveHand(s, p.id))
+    .map((p) => p.id);
+}
+
+/** The host (on `hostConn`) restocks everyone who is busted, so the game goes on. */
+export function restockBusted(h: Harness, hostConn = 'h'): void {
+  for (const id of restockable(h)) h.host({ cmd: 'restock', playerId: id }, hostConn);
 }

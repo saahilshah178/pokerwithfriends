@@ -20,73 +20,12 @@ function playUntil(h: Harness, conns: string[], pred: () => boolean, shove = fal
   throw new Error('playUntil: condition never met');
 }
 
-const me = (h: Harness, c: string) => h.view(c).players.find((p) => p.id === h.playerId(c))!;
-const busted = (h: Harness, c: string) => () => me(h, c).status === 'busted';
-
-describe('rebuys', () => {
-  it("'auto': rebuy right away, counted in the ledger, limited by maxRebuys", () => {
-    const conns = connsOf(1);
-    const h = setupTable({ others: 1, start: true, settings: { rebuy: 'auto', rebuyAmount: 500, maxRebuys: 1 } });
-    h.send('p1', { type: 'rebuy' });
-    expect(h.errors('p1').at(-1)?.code).toBe('not_allowed'); // not busted
-    playUntil(h, conns, () => me(h, 'h').status === 'busted' || me(h, 'p1').status === 'busted', true);
-    const loser = me(h, 'h').status === 'busted' ? 'h' : 'p1';
-    expect(h.view(loser).you.canRebuy).toBe(true);
-    expect(h.view('h').nextHandAt).toBeNull(); // only one player with chips
-    h.send(loser, { type: 'rebuy' });
-    expect(me(h, loser)).toMatchObject({ stack: 500, rebuys: 1, status: 'active' });
-    expect(h.view(loser).ledger.find((r) => r.playerId === h.playerId(loser))).toMatchObject({ buyIn: 2500, rebuys: 1 });
-    expect(h.view('h').nextHandAt).not.toBeNull(); // dealing resumes by itself
-    expect(h.last('h', 'state')!.log.some((e) => e.text.endsWith('rebought for 500'))).toBe(true);
-    playUntil(h, conns, busted(h, loser), true);
-    expect(h.view(loser).you.canRebuy).toBe(false);
-    h.send(loser, { type: 'rebuy' });
-    expect(h.errors(loser).at(-1)?.code).toBe('not_allowed');
-  });
-
-  it("'approval': the request waits for the host", () => {
-    const conns = connsOf(1);
-    const h = setupTable({ others: 1, start: true, settings: { rebuy: 'approval' } });
-    h.host({ cmd: 'setStack', playerId: h.playerId('p1'), stack: 30 });
-    playUntil(h, conns, busted(h, 'p1'));
-    h.send('p1', { type: 'rebuy' });
-    expect(h.view('p1').you).toMatchObject({ canRebuy: true, rebuyRequested: true });
-    expect(h.view('h').rebuyRequests).toEqual([h.playerId('p1')]);
-    h.host({ cmd: 'denyRebuy', playerId: h.playerId('p1') });
-    expect(h.view('h').rebuyRequests).toEqual([]);
-    h.send('p1', { type: 'rebuy' });
-    h.host({ cmd: 'approveRebuy', playerId: h.playerId('p1') });
-    expect(me(h, 'p1')).toMatchObject({ stack: 2000, rebuys: 1 });
-    h.host({ cmd: 'approveRebuy', playerId: h.playerId('p1') });
-    expect(h.errors('h').at(-1)?.code).toBe('not_allowed');
-  });
-
-  it("busted bots rebuy by themselves with 'auto' and ask the host with 'approval'", () => {
-    for (const mode of ['auto', 'approval'] as const) {
-      const conns = connsOf(0);
-      const h = setupTable({ others: 0, start: false, settings: { rebuy: mode, turnTimeSec: 0 } });
-      h.host({ cmd: 'addBot', level: 'easy' });
-      const bot = h.view('h').players.find((p) => p.isBot)!;
-      h.host({ cmd: 'setStack', playerId: bot.id, stack: 10 });
-      h.host({ cmd: 'start' });
-      playUntil(h, conns, () => {
-        const b = h.state.players.find((p) => p.id === bot.id)!;
-        return b.rebuys > 0 || h.state.rebuyRequests.includes(bot.id);
-      }, true);
-      const b = h.view('h').players.find((p) => p.id === bot.id)!;
-      if (mode === 'auto') expect(b).toMatchObject({ stack: 2000, rebuys: 1 });
-      else expect(h.view('h').rebuyRequests).toEqual([bot.id]);
-    }
-  });
-});
-
 describe('elimination games and the end of the game', () => {
   it("rebuy 'off': places by elimination, the game ends by itself with standings", () => {
     const conns = connsOf(3);
     const h = setupTable({ others: 3, start: true, roundTrip: true, settings: { rebuy: 'off', turnTimeSec: 0 } });
     h.host({ cmd: 'setStack', playerId: h.playerId('p1'), stack: 40 });
     h.host({ cmd: 'setStack', playerId: h.playerId('p2'), stack: 300 });
-    expect(h.view('p1').you.canRebuy).toBe(false);
     playUntil(h, conns, () => h.state.phase === 'ended', true);
     const v = h.view('h');
     expect(v.result).not.toBeNull();
@@ -101,7 +40,6 @@ describe('elimination games and the end of the game', () => {
     // The game stays over.
     h.tick(60_000);
     expect(h.view('h').phase).toBe('ended');
-    expect(h.state.log.some((e) => / is out in \d(st|nd|rd|th) place$/.test(e.text))).toBe(true);
   });
 
   it('endGame during a hand waits for it to finish; standings include players who stood up', () => {
@@ -144,7 +82,7 @@ describe('elimination games and the end of the game', () => {
     h.host({ cmd: 'pause' });
     h.host({ cmd: 'newGame' });
     const v = h.view('h');
-    expect(v).toMatchObject({ phase: 'lobby', handCount: 0, hand: null, result: null, nextHandAt: null, stats: {}, rebuyRequests: [] });
+    expect(v).toMatchObject({ phase: 'lobby', handCount: 0, hand: null, result: null, nextHandAt: null, stats: {} });
     expect(v.blinds.level).toBe(1);
     expect(v.ledger.map((r) => [r.buyIn, r.cashOut, r.stack, r.net, r.rebuys])).toEqual([
       [2000, 0, 2000, 0, 0],
@@ -152,11 +90,9 @@ describe('elimination games and the end of the game', () => {
     ]);
     expect(v.players.every((p) => p.timeChips === 2)).toBe(true);
     expect(h.store.listHands(null, 10)).toEqual([]);
-    expect(h.store.readLog().map((e) => e.text)).toEqual(['The host started a new game']);
     expect(h.state.chat.map((m) => m.text)).toEqual(['gl hf']);
     h.connect('late', 'late-token-1');
     expect(h.last('late', 'welcome')!.chat.map((m) => m.text)).toEqual(['gl hf']);
-    expect(h.last('late', 'welcome')!.log.map((e) => e.text)).toEqual(['The host started a new game']);
     h.host({ cmd: 'start' });
     playUntil(h, conns, () => h.state.handCount >= 1);
     expect(h.state.hand!.state.n).toBe(1);
@@ -235,9 +171,10 @@ describe('settings', () => {
     expect(v.settings).toMatchObject({ startingStack: 5000, rebuyAmount: 5000, timeChips: 4 });
     expect(v.players.every((p) => p.stack === 5000 && p.timeChips === 4)).toBe(true);
     expect(v.ledger.every((r) => r.buyIn === 5000 && r.net === 0)).toBe(true);
-    expect(h.last('h', 'state')!.log.at(-1)!.text).toBe(
-      'The host changed starting stack 2,000 → 5,000, time chips 2 → 4, rebuy amount 2,000 → 5,000',
-    );
+    expect(h.last('h', 'state')!.events).toContainEqual({
+      t: 'notice',
+      text: 'The host changed starting stack 2,000 → 5,000, time chips 2 → 4, restock amount 2,000 → 5,000',
+    });
     // rebuyAmount only follows when it was equal and not itself in the patch.
     h.host({ cmd: 'updateSettings', patch: { startingStack: 3000, rebuyAmount: 100 } });
     expect(h.view('h').settings).toMatchObject({ startingStack: 3000, rebuyAmount: 100 });

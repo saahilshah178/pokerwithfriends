@@ -38,7 +38,7 @@ describe('hello and identity', () => {
     const welcome = h.last('h', 'welcome')!;
     expect(welcome.view.you.isHost).toBe(true);
     expect(welcome.view.players.find((p) => p.id === welcome.view.you.playerId)?.name).toBe('Hosty');
-    expect(welcome.log.map((e) => e.text)).toContain('Hosty created the room');
+    expect(welcome).not.toHaveProperty('log');
 
     h.connect('a', 'alice-token-1', '  Alice \n  Smith  ');
     const a = h.view('a');
@@ -56,19 +56,20 @@ describe('hello and identity', () => {
     expect(h.view('a2').players.find((p) => p.id === id)).toMatchObject({ name: 'Alice Smith', stack: 2000, connected: true });
 
     h.drop('h');
+    // A known device keeps its name: the name in hello only counts the first time.
     h.connect('h2', HOST_TOKEN, 'Renamed');
     expect(h.view('h2').you.isHost).toBe(true);
-    expect(h.view('h2').players.find((p) => p.id === h.view('h2').you.playerId)?.name).toBe('Renamed');
+    expect(h.view('h2').players.find((p) => p.id === h.view('h2').you.playerId)?.name).toBe('Hosty');
+    h.connect('a3', 'alice-token-1', 'Bob');
+    expect(h.view('a3').players.find((p) => p.id === id)?.name).toBe('Alice Smith');
   });
 
   it('falls back to "Player" and caps long names', () => {
     const h = new Harness();
     h.connect('a', 'alice-token-1', '   ');
     expect(h.view('a').players.find((p) => p.id === h.playerId('a'))?.name).toBe('Player');
-    h.send('a', { type: 'setName', name: 'x'.repeat(100) });
-    expect(h.view('a').players.find((p) => p.id === h.playerId('a'))?.name).toHaveLength(MAX_NAME_LENGTH);
-    h.send('a', { type: 'setName', name: '  ' });
-    expect(h.errors('a').at(-1)?.code).toBe('bad_request');
+    h.connect('b', 'bob-token-12', 'x'.repeat(100));
+    expect(h.view('b').players.find((p) => p.id === h.playerId('b'))?.name).toHaveLength(MAX_NAME_LENGTH);
   });
 
   it('multi-tab: connected while at least one tab is open; a message from either tab acts for the player', () => {
@@ -155,7 +156,6 @@ describe('seats', () => {
     h.send('p1', { type: 'sit', seat: 6 });
     expect(me()).toMatchObject({ seat: 6, stack: 1500 });
     expect(h.view('p1').ledger.find((r) => r.playerId === h.playerId('p1'))?.buyIn).toBe(1500);
-    expect(h.last('p1', 'state')!.log.at(-1)?.text).toBe('P1 sat down in seat 7 with 1,500');
   });
 
   it('seat approval: requests, cancel, approve, deny, and requests for a taken seat are dropped', () => {
@@ -188,7 +188,6 @@ describe('seats', () => {
     h.send('p3', { type: 'sit', seat: 4 });
     h.host({ cmd: 'denySeat', playerId: h.playerId('p3') });
     expect(h.view('p3').you).toMatchObject({ seat: null, seatRequested: false });
-    expect(h.last('h', 'state')!.log.at(-1)?.text).toBe("The host declined P3's seat request");
   });
 
   it('host-only commands are refused for everyone else', () => {
@@ -310,6 +309,9 @@ describe('garbage input', () => {
     { type: 'host', cmd: 'kick' },
     { type: 'host', cmd: 'approveSeat', playerId: 'ghost' },
     { type: 'host', cmd: 'approveRebuy', playerId: 'ghost' },
+    { type: 'host', cmd: 'restock', playerId: 'ghost' },
+    { type: 'host', cmd: 'restock' },
+    { type: 'getLog' },
     { type: 'host', cmd: 'transferHost', playerId: 'ghost' },
     { type: 'hello', protocol: PROTOCOL_VERSION, token: 12345678 },
   ];
@@ -346,7 +348,7 @@ describe('garbage input', () => {
       return seed % n;
     };
     const types = ['hello', 'setName', 'sit', 'cancelSit', 'stand', 'away', 'rebuy', 'act', 'timeChip', 'show', 'ritVote', 'rabbit', 'chat', 'emote', 'getHands', 'getHand', 'getLog', 'host'];
-    const cmds = ['updateSettings', 'start', 'pause', 'resume', 'stopAfterHand', 'endGame', 'newGame', 'approveSeat', 'denySeat', 'approveRebuy', 'denyRebuy', 'kick', 'setStack', 'setAway', 'setTimeChips', 'moveSeat', 'shuffleSeats', 'transferHost', 'addBot', 'setBlindLevel'];
+    const cmds = ['updateSettings', 'start', 'pause', 'resume', 'stopAfterHand', 'endGame', 'newGame', 'approveSeat', 'denySeat', 'restock', 'kick', 'setStack', 'setAway', 'setTimeChips', 'moveSeat', 'shuffleSeats', 'transferHost', 'addBot', 'setBlindLevel'];
     const values = (): unknown => {
       const k = rnd(12);
       return [null, true, false, 0, -1, 3, 1.5, 1e20, 'both', 'x', [], { a: 1 }][k];
