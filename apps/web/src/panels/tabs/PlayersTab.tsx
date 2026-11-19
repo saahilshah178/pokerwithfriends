@@ -4,12 +4,11 @@ import clsx from 'clsx';
 import {
   Armchair,
   Bot,
-  Check,
   ChevronDown,
   Coffee,
   Crown,
   Hourglass,
-  Pencil,
+  RefreshCw,
   Plus,
   Shuffle,
   Timer,
@@ -20,9 +19,9 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { send, sendHost } from '../../lib/connection';
+import { sendHost } from '../../lib/connection';
 import { formatChips } from '../../lib/format';
-import { cleanName, setName as saveName } from '../../lib/identity';
+import { cleanName } from '../../lib/identity';
 import { playerById, useRoom } from '../../store/room';
 import { useUI } from '../../store/ui';
 import { Avatar, ConfirmButton, NumberInput, SectionTitle, Segmented } from '../ui';
@@ -48,7 +47,7 @@ export function PlayersTab() {
   const isHost = view.you.isHost;
   const seated = view.players.filter((p) => p.seat !== null).sort((a, b) => (a.seat ?? 0) - (b.seat ?? 0));
   const watching = view.players.filter((p) => p.seat === null);
-  const hasRequests = view.seatRequests.length > 0 || view.rebuyRequests.length > 0;
+  const hasRequests = view.seatRequests.length > 0;
 
   const row = (p: PlayerView) => (
     <PlayerRow
@@ -66,10 +65,10 @@ export function PlayersTab() {
       <MeCard view={view} />
 
       {isHost && hasRequests && <Requests view={view} />}
-      {!isHost && (view.you.seatRequested || view.you.rebuyRequested) && (
+      {!isHost && view.you.seatRequested && (
         <p className="mx-3 mt-3 flex items-center gap-2 rounded-lg border border-gold/30 bg-gold/10 px-3 py-2 text-xs text-ink">
           <Hourglass size={14} className="shrink-0 text-gold" />
-          {view.you.seatRequested ? 'Waiting for the host to approve your seat.' : 'Waiting for the host to approve your rebuy.'}
+          Waiting for the host to approve your seat.
         </p>
       )}
 
@@ -105,65 +104,13 @@ export function PlayersTab() {
 
 function MeCard({ view }: { view: RoomView }) {
   const myName = playerById(view, view.you.playerId)?.name ?? '';
-  const [editing, setEditing] = useState(false);
-  const [value, setValue] = useState(myName);
-  const clean = cleanName(value);
-  const save = () => {
-    if (!clean || clean === myName) {
-      setEditing(false);
-      return;
-    }
-    if (send({ type: 'setName', name: clean })) {
-      saveName(clean);
-      setEditing(false);
-    }
-  };
   return (
     <div className="border-b border-line bg-surface-2/40 px-3 py-3">
       <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-faint">Your name</p>
-      {editing ? (
-        <form
-          className="flex gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            save();
-          }}
-        >
-          <input
-            className="input min-w-0 flex-1"
-            value={value}
-            autoFocus
-            maxLength={MAX_NAME_LENGTH}
-            aria-label="Your name"
-            onKeyDown={(e) => {
-              e.stopPropagation();
-              if (e.key === 'Escape') setEditing(false);
-            }}
-            onChange={(e) => setValue(e.target.value)}
-          />
-          <button type="submit" className="btn btn-primary px-3" disabled={!clean} aria-label="Save name">
-            <Check size={16} />
-          </button>
-          <button type="button" className="btn btn-ghost px-3" onClick={() => setEditing(false)} aria-label="Cancel">
-            <X size={16} />
-          </button>
-        </form>
-      ) : (
-        <div className="flex items-center gap-2">
-          <Avatar name={myName} id={view.you.playerId} className="h-7 w-7" />
-          <span className="min-w-0 flex-1 truncate text-sm font-semibold">{myName || 'Unnamed'}</span>
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={() => {
-              setValue(myName);
-              setEditing(true);
-            }}
-          >
-            <Pencil size={13} /> Rename
-          </button>
-        </div>
-      )}
+      <div className="flex items-center gap-2">
+        <Avatar name={myName} id={view.you.playerId} className="h-7 w-7" />
+        <span className="min-w-0 flex-1 truncate text-sm font-semibold">{myName || 'Unnamed'}</span>
+      </div>
     </div>
   );
 }
@@ -182,15 +129,6 @@ function Requests({ view }: { view: RoomView }) {
             detail={`wants seat ${r.seat + 1}`}
             onApprove={() => sendHost({ cmd: 'approveSeat', playerId: r.playerId })}
             onDeny={() => sendHost({ cmd: 'denySeat', playerId: r.playerId })}
-          />
-        ))}
-        {view.rebuyRequests.map((id) => (
-          <RequestRow
-            key={`rebuy-${id}`}
-            name={playerById(view, id)?.name ?? 'A player'}
-            detail={`wants to rebuy for ${formatChips(view.settings.rebuyAmount)}`}
-            onApprove={() => sendHost({ cmd: 'approveRebuy', playerId: id })}
-            onDeny={() => sendHost({ cmd: 'denyRebuy', playerId: id })}
           />
         ))}
       </ul>
@@ -245,6 +183,8 @@ function PlayerRow({
   const isMe = p.id === view.you.playerId;
   const seatedRow = p.seat !== null;
   const canExpand = isHost && (seatedRow || (!isMe && !p.isBot));
+  const canRestock =
+    isHost && seatedRow && p.stack === 0 && p.status === 'busted' && view.settings.rebuy === 'host' && view.phase !== 'ended';
 
   const details: ReactNode[] = [];
   if (seatedRow) details.push(`Seat ${(p.seat ?? 0) + 1}`);
@@ -256,7 +196,7 @@ function PlayerRow({
       </span>,
     );
   }
-  if (p.rebuys > 0) details.push(`${p.rebuys} rebuy${p.rebuys === 1 ? '' : 's'}`);
+  if (p.rebuys > 0) details.push(`${p.rebuys} restock${p.rebuys === 1 ? '' : 's'}`);
 
   return (
     <li id={`pwf-player-${p.id}`} key={flashKey} className={clsx(flashKey > 0 && 'pwf-focus-flash', expanded && 'bg-surface-2/50')}>
@@ -323,6 +263,20 @@ function PlayerRow({
           <span className={clsx('chips shrink-0 text-right text-sm', p.stack === 0 ? 'text-faint' : 'text-ink')}>
             {formatChips(p.stack)}
           </span>
+        )}
+        {canRestock && (
+          <button
+            type="button"
+            className="btn btn-primary btn-sm shrink-0"
+            aria-label={`Restock ${p.name}`}
+            title={`Give ${p.name} ${formatChips(view.settings.rebuyAmount)} chips`}
+            onClick={(e) => {
+              e.stopPropagation();
+              sendHost({ cmd: 'restock', playerId: p.id });
+            }}
+          >
+            <RefreshCw size={13} /> Restock {formatChips(view.settings.rebuyAmount)}
+          </button>
         )}
         {canExpand && (
           <ChevronDown size={15} className={clsx('shrink-0 text-faint transition-transform', expanded && 'rotate-180')} />

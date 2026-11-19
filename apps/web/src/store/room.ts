@@ -4,7 +4,6 @@ import type {
   GameEvent,
   HandRecord,
   HandSummary,
-  LogEntry,
   PlayerView,
   RoomView,
   ServerMessage,
@@ -20,7 +19,6 @@ export interface Toast {
 }
 
 const MAX_CHAT = 300;
-const MAX_LOG = 600;
 
 interface RoomStore {
   code: string | null;
@@ -34,13 +32,10 @@ interface RoomStore {
   chat: ChatMessage[];
   /** Chat messages received while the chat tab was not being looked at. */
   unreadChat: number;
-  log: LogEntry[];
   /** Hand summaries, newest first, as loaded so far. */
   hands: HandSummary[];
   handsMore: boolean;
   handRecords: Record<number, HandRecord>;
-  /** Complete log, once requested with `getLog`. */
-  fullLog: LogEntry[] | null;
   toasts: Toast[];
 
   reset: (code: string | null) => void;
@@ -72,14 +67,6 @@ export function emitGameEvents(events: GameEvent[]): void {
   }
 }
 
-function mergeLog(existing: LogEntry[], incoming: LogEntry[]): LogEntry[] {
-  if (incoming.length === 0) return existing;
-  const lastId = existing[existing.length - 1]?.id ?? -1;
-  const fresh = incoming.filter((entry) => entry.id > lastId);
-  if (fresh.length === 0) return existing;
-  return [...existing, ...fresh].slice(-MAX_LOG);
-}
-
 export const useRoom = create<RoomStore>((set, get) => ({
   code: null,
   status: 'idle',
@@ -88,11 +75,9 @@ export const useRoom = create<RoomStore>((set, get) => ({
   clockOffset: 0,
   chat: [],
   unreadChat: 0,
-  log: [],
   hands: [],
   handsMore: true,
   handRecords: {},
-  fullLog: null,
   toasts: [],
 
   reset: (code) =>
@@ -103,12 +88,10 @@ export const useRoom = create<RoomStore>((set, get) => ({
       view: null,
       chat: [],
       unreadChat: 0,
-      log: [],
-      hands: [],
+          hands: [],
       handsMore: true,
       handRecords: {},
-      fullLog: null,
-    }),
+        }),
 
   setStatus: (status) => set({ status }),
 
@@ -119,7 +102,6 @@ export const useRoom = create<RoomStore>((set, get) => ({
           view: message.view,
           clockOffset: message.view.serverNow - Date.now(),
           chat: message.chat.slice(-MAX_CHAT),
-          log: message.log.slice(-MAX_LOG),
           fatalError: null,
           // History may have moved on while we were away; reload on demand.
           hands: [],
@@ -133,9 +115,8 @@ export const useRoom = create<RoomStore>((set, get) => ({
         set({
           view: message.view,
           clockOffset: message.view.serverNow - Date.now(),
-          // A new game wipes the server's log and history, so drop ours too.
-          log: newGame ? message.log.slice(-MAX_LOG) : mergeLog(get().log, message.log),
-          ...(newGame ? { hands: [], handsMore: true, handRecords: {}, fullLog: null } : {}),
+          // A new game wipes the server's history, so drop ours too.
+          ...(newGame ? { hands: [], handsMore: true, handRecords: {} } : {}),
         });
         for (const event of message.events) {
           if (event.t === 'notice') get().toast(event.text, 'info');
@@ -155,9 +136,6 @@ export const useRoom = create<RoomStore>((set, get) => ({
         break;
       case 'hand':
         set((s) => ({ handRecords: { ...s.handRecords, [message.record.n]: message.record } }));
-        break;
-      case 'fullLog':
-        set({ fullLog: message.entries });
         break;
       case 'error':
         if (message.fatal) set({ fatalError: { code: message.code, message: message.message } });

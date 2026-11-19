@@ -1,5 +1,5 @@
 import clsx from 'clsx';
-import { ChartColumn, History, MessageSquare, ScrollText, Users, Wallet, X } from 'lucide-react';
+import { ChartColumn, History, MessageSquare, Users, Wallet, X } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useEffect } from 'react';
 import { useRoom } from '../store/room';
@@ -9,13 +9,11 @@ import './panels.css';
 import { ChatTab } from './tabs/ChatTab';
 import { HandsTab } from './tabs/HandsTab';
 import { LedgerTab } from './tabs/LedgerTab';
-import { LogTab } from './tabs/LogTab';
 import { PlayersTab } from './tabs/PlayersTab';
 import { StatsTab } from './tabs/StatsTab';
 
 const TABS: { id: PanelTab; label: string; icon: LucideIcon }[] = [
   { id: 'chat', label: 'Chat', icon: MessageSquare },
-  { id: 'log', label: 'Log', icon: ScrollText },
   { id: 'players', label: 'Players', icon: Users },
   { id: 'ledger', label: 'Ledger', icon: Wallet },
   { id: 'stats', label: 'Stats', icon: ChartColumn },
@@ -23,7 +21,7 @@ const TABS: { id: PanelTab; label: string; icon: LucideIcon }[] = [
 ];
 
 /**
- * Tabbed side panel (chat, log, players, ledger, stats, hands). Rendered as a
+ * Tabbed side panel (chat, players, ledger, stats, hands). Rendered as a
  * sibling of <main> in RoomPage's flex row: a docked column on wide screens
  * and an overlay drawer on narrow ones. Visibility and the active tab come
  * from the UI store.
@@ -34,9 +32,18 @@ export function SidePanel() {
   const openPanel = useUI((s) => s.openPanel);
   const closePanel = useUI((s) => s.closePanel);
   const unread = useRoom((s) => s.unreadChat);
+  const statsOn = useRoom((s) => s.view?.settings.stats ?? true);
+  const handsOn = useRoom((s) => s.view?.settings.handHistory ?? true);
+  const tabs = TABS.filter((t) => (t.id === 'stats' ? statsOn : t.id === 'hands' ? handsOn : true));
+  const hidden = (panelTab === 'stats' && !statsOn) || (panelTab === 'hands' && !handsOn);
   const pendingRequests = useRoom((s) =>
-    s.view?.you.isHost ? s.view.seatRequests.length + s.view.rebuyRequests.length : 0,
+    s.view?.you.isHost ? s.view.seatRequests.length : 0,
   );
+
+  // The host turned off the tab being looked at: fall back to Chat.
+  useEffect(() => {
+    if (hidden) openPanel('chat');
+  }, [hidden, openPanel]);
 
   // Escape closes the drawer on narrow screens (where it covers the table).
   useEffect(() => {
@@ -60,7 +67,7 @@ export function SidePanel() {
       >
         <div className="flex items-stretch border-b border-line pr-1">
           <nav className="flex min-w-0 flex-1" role="tablist" aria-label="Panel tabs">
-            {TABS.map(({ id, label, icon: Icon }) => {
+            {tabs.map(({ id, label, icon: Icon }) => {
               const active = id === panelTab;
               const badge = id === 'chat' && !active ? unread : id === 'players' ? pendingRequests : 0;
               return (
@@ -69,6 +76,7 @@ export function SidePanel() {
                   type="button"
                   role="tab"
                   aria-selected={active}
+                  aria-label={label}
                   onClick={() => openPanel(id)}
                   className={clsx(
                     'relative flex min-w-0 flex-1 flex-col items-center gap-1 px-0.5 pb-2 pt-2.5 text-[10.5px] font-medium transition',
@@ -101,11 +109,10 @@ export function SidePanel() {
         </div>
         <div className="flex min-h-0 flex-1 flex-col" role="tabpanel">
           {panelTab === 'chat' && <ChatTab />}
-          {panelTab === 'log' && <LogTab />}
           {panelTab === 'players' && <PlayersTab />}
           {panelTab === 'ledger' && <LedgerTab />}
-          {panelTab === 'stats' && <StatsTab />}
-          {panelTab === 'hands' && <HandsTab />}
+          {panelTab === 'stats' && statsOn && <StatsTab />}
+          {panelTab === 'hands' && handsOn && <HandsTab />}
         </div>
       </aside>
     </>

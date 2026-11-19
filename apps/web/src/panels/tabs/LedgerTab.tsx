@@ -38,7 +38,7 @@ export function LedgerTab() {
           <thead className="sticky top-0 z-10 bg-surface">
             <tr className="border-b border-line text-[10.5px] uppercase tracking-wider text-faint">
               <th className="py-2 pl-3 text-left font-semibold">Player</th>
-              <th className="py-2 text-right font-semibold" title="All chips received: first buy-in, rebuys and chips added by the host">
+              <th className="py-2 text-right font-semibold" title="All chips received: first buy-in, restocks and chips added by the host">
                 Buy-in
               </th>
               {anyCashOut && (
@@ -61,7 +61,7 @@ export function LedgerTab() {
                   </span>
                   {r.rebuys > 0 && (
                     <span className="block text-[10.5px] text-faint">
-                      {r.rebuys} rebuy{r.rebuys === 1 ? '' : 's'}
+                      {r.rebuys} restock{r.rebuys === 1 ? '' : 's'}
                     </span>
                   )}
                 </td>

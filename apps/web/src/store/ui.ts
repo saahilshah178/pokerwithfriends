@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 
-export type PanelTab = 'chat' | 'log' | 'players' | 'ledger' | 'stats' | 'hands';
+export type PanelTab = 'chat' | 'players' | 'ledger' | 'stats' | 'hands';
 export type ModalName = 'settings' | 'prefs' | 'replay';
 
 /** Which pieces of chrome are open. Shared so the table and the panels can open each other. */

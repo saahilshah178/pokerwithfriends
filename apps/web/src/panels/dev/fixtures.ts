@@ -9,7 +9,6 @@ import type {
   HandRecord,
   HandSummary,
   LedgerRow,
-  LogEntry,
   PlayerStats,
   PlayerView,
   RoomSettings,
@@ -28,6 +27,8 @@ export const fixtureSettings: RoomSettings = {
   blindSchedule: { mode: 'hands', interval: 10, multiplier: 1.5, levels: [{ sb: 15, bb: 30, ante: 0 }] },
   turnTimeSec: 20,
   runItTwice: 'ask',
+  rebuy: 'host',
+  rebuyAmount: 2000,
   sevenDeuceBounty: 50,
 };
 
@@ -100,10 +101,11 @@ export const fixtureStats: Record<string, PlayerStats> = {
   'p-grace': stats({}),
 };
 
-export function makeView(opts: { viewer: 'host' | 'guest'; chipValue?: number; empty?: boolean }): RoomView {
+export function makeView(opts: { viewer: 'host' | 'guest'; chipValue?: number; empty?: boolean; extras?: boolean }): RoomView {
   const viewerId = opts.viewer === 'host' ? 'p-alice' : 'p-bob';
   const viewer = fixturePlayers.find((p) => p.id === viewerId);
-  const settings: RoomSettings = { ...fixtureSettings, chipValue: opts.chipValue ?? 0 };
+  const extras = opts.extras ?? true;
+  const settings: RoomSettings = { ...fixtureSettings, chipValue: opts.chipValue ?? 0, stats: extras, handHistory: extras };
   if (opts.empty) {
     const host = player({ id: 'p-alice', name: 'Alice', seat: 0, stack: 2000 });
     const emptySeats: (string | null)[] = Array.from({ length: 9 }, () => null);
@@ -120,7 +122,6 @@ export function makeView(opts: { viewer: 'host' | 'guest'; chipValue?: number; e
       players: [host],
       seats: emptySeats,
       seatRequests: [],
-      rebuyRequests: [],
       blinds: { level: 1, sb: 10, bb: 20, ante: 0, next: null, remaining: null, levelEndsAt: null },
       hand: null,
       handCount: 0,
@@ -142,7 +143,6 @@ export function makeView(opts: { viewer: 'host' | 'guest'; chipValue?: number; e
     players: fixturePlayers,
     seats,
     seatRequests: [{ playerId: 'p-hannah', name: 'Hannah', seat: 3 }],
-    rebuyRequests: ['p-eve'],
     blinds: {
       level: 2,
       sb: 15,
@@ -170,9 +170,7 @@ const baseYou: RoomView['you'] = {
   canShow: false,
   shownCards: [false, false],
   canRabbit: false,
-  canRebuy: false,
   seatRequested: false,
-  rebuyRequested: false,
 };
 
 let chatId = 1;
@@ -193,56 +191,8 @@ export const fixtureChat: ChatMessage[] = [
   msg(15, 'p-alice', 'Alice', 'Done, it asks the all-in players now.'),
   msg(15, null, '', 'The host changed the settings: run it twice is now "ask".'),
   msg(21, 'p-grace', 'Grace', 'watching from the rail 👀'),
-  msg(30, 'p-eve', 'Eve', 'rebuying, one more bullet'),
+  msg(30, 'p-eve', 'Eve', 'busted, host can I get a restock?'),
   msg(31, 'p-carol', 'Carol', 'nh'),
-];
-
-let logId = 1;
-function log(minute: number, hand: number | null, kind: LogEntry['kind'], text: string): LogEntry {
-  return { id: logId++, t: T0 + minute * MIN, hand, kind, text };
-}
-
-export const fixtureLog: LogEntry[] = [
-  log(24, null, 'system', 'Hannah joined as a spectator.'),
-  log(25, null, 'host', 'Alice changed the turn timer to 20s.'),
-  log(26, 7, 'hand', 'Hand #7 · Blinds 15/30, ante 5 · Button: Botty McBotface'),
-  log(26, 7, 'action', 'Alice posts the small blind 15'),
-  log(26, 7, 'action', 'Bob posts the big blind 30'),
-  log(26, 7, 'action', 'Carol raises to 120'),
-  log(26, 7, 'action', 'Botty McBotface calls 120'),
-  log(26, 7, 'action', 'Alice raises to 500'),
-  log(26, 7, 'action', 'Bob goes all-in for 795'),
-  log(26, 7, 'action', 'Carol goes all-in for 1,495'),
-  log(27, 7, 'action', 'Botty McBotface calls 1,375'),
-  log(27, 7, 'action', 'Alice calls 995'),
-  log(27, 7, 'street', 'Flop: 7♦ Q♥ 2♣'),
-  log(27, 7, 'action', 'Alice checks'),
-  log(27, 7, 'action', 'Botty McBotface bets 600'),
-  log(27, 7, 'action', 'Alice calls 600'),
-  log(27, 7, 'street', 'Turn: 9♣'),
-  log(28, 7, 'action', 'Botty McBotface goes all-in for 400'),
-  log(28, 7, 'action', 'Alice calls 400'),
-  log(28, 7, 'street', 'River: 3♠'),
-  log(28, 7, 'show', 'Alice shows A♣ A♦ (Pair of Aces)'),
-  log(28, 7, 'show', 'Bob shows 7♥ 7♠ (Three of a Kind, Sevens)'),
-  log(28, 7, 'show', 'Carol shows K♣ K♠ (Pair of Kings)'),
-  log(28, 7, 'show', 'Botty McBotface shows J♦ 10♦ (Queen high)'),
-  log(28, 7, 'win', 'Bob wins the main pot 3,200 with Three of a Kind, Sevens'),
-  log(28, 7, 'win', 'Alice wins side pot 1 (2,100) with Pair of Aces'),
-  log(28, 7, 'win', 'Alice wins side pot 2 (2,000) with Pair of Aces'),
-  log(29, null, 'blinds', 'Blinds are up: 15/30 (level 2).'),
-  log(29, 8, 'hand', 'Hand #8 · Blinds 15/30 · Button: Alice'),
-  log(29, 8, 'action', 'Bob posts the small blind 15'),
-  log(29, 8, 'action', 'Botty McBotface posts the big blind 30'),
-  log(29, 8, 'action', 'Alice raises to 90'),
-  log(29, 8, 'action', 'Bob folds'),
-  log(30, 8, 'action', 'Botty McBotface goes all-in for 1,200'),
-  log(30, 8, 'action', 'Alice calls 1,110'),
-  log(30, 8, 'system', 'All players agreed to run it twice.'),
-  log(30, 8, 'street', 'Board 1: J♥ 8♠ 3♦ K♣ 2♠'),
-  log(30, 8, 'street', 'Board 2: 9♥ 9♣ 4♠ A♥ 6♦'),
-  log(30, 8, 'win', 'Botty McBotface wins 1,208 on board 1 with Three of a Kind, Jacks'),
-  log(30, 8, 'win', 'Alice wins 1,207 on board 2 with Two Pair, Aces and Nines'),
 ];
 
 /** A simple hand: preflop raise, c-bet, fold. Rabbit hunt revealed turn and river. */

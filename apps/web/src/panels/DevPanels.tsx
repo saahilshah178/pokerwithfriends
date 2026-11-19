@@ -6,7 +6,7 @@ import { Home } from '../pages/Home';
 import { useRoom } from '../store/room';
 import { useUI } from '../store/ui';
 import type { ModalName, PanelTab } from '../store/ui';
-import { fixtureChat, fixtureHandRecords, fixtureHands, fixtureLog, fixturePlayers, makeView } from './dev/fixtures';
+import { fixtureChat, fixtureHandRecords, fixtureHands, fixturePlayers, makeView } from './dev/fixtures';
 import { HandReplayModal } from './HandReplayModal';
 import { HostSettingsModal } from './HostSettingsModal';
 import { PrefsModal } from './PrefsModal';
@@ -18,11 +18,13 @@ interface Options {
   empty: boolean;
   home: boolean;
   chatMode: 'everyone' | 'seated' | 'off';
+  /** Stats and hand history on. */
+  extras: boolean;
 }
 
 /**
  * Query parameters make every state reachable by URL (handy for screenshots):
- * ?viewer=guest&chip=1&empty=1&home=1&chat=off&tab=ledger&modal=replay&hand=7&panel=0
+ * ?viewer=guest&extras=0&chip=1&empty=1&home=1&chat=off&tab=ledger&modal=replay&hand=7&panel=0
  */
 function readQuery(): Options & { tab: PanelTab | null; modal: ModalName | null; hand: number | null; panel: boolean } {
   const q = new URLSearchParams(window.location.search);
@@ -31,6 +33,7 @@ function readQuery(): Options & { tab: PanelTab | null; modal: ModalName | null;
     chipValue: q.get('chip') === '1',
     empty: q.get('empty') === '1',
     home: q.get('home') === '1',
+    extras: q.get('extras') !== '0',
     chatMode: q.get('chat') === 'off' ? 'off' : q.get('chat') === 'seated' ? 'seated' : 'everyone',
     tab: (q.get('tab') as PanelTab | null) ?? null,
     modal: (q.get('modal') as ModalName | null) ?? null,
@@ -41,7 +44,7 @@ function readQuery(): Options & { tab: PanelTab | null; modal: ModalName | null;
 
 function loadFixtures(o: Options): void {
   const empty = o.empty;
-  const view = makeView({ viewer: o.viewer, chipValue: o.chipValue ? 0.01 : 0, empty });
+  const view = makeView({ viewer: o.viewer, chipValue: o.chipValue ? 0.01 : 0, empty, extras: o.extras });
   view.settings = { ...view.settings, chat: o.chatMode };
   useRoom.setState({
     code: 'K7QX4M',
@@ -50,11 +53,9 @@ function loadFixtures(o: Options): void {
     view,
     chat: empty ? [] : fixtureChat,
     unreadChat: empty ? 0 : 3,
-    log: empty ? [] : fixtureLog,
     hands: empty ? [] : fixtureHands,
     handsMore: !empty,
     handRecords: empty ? {} : fixtureHandRecords,
-    fullLog: null,
   });
 }
 
@@ -131,6 +132,9 @@ export default function DevPanels() {
               <Chip on={opts.empty} onClick={() => set({ empty: !opts.empty })}>
                 Empty room
               </Chip>
+              <Chip on={!opts.extras} onClick={() => set({ extras: !opts.extras })}>
+                Stats and hands off
+              </Chip>
               {(['everyone', 'seated', 'off'] as const).map((m) => (
                 <Chip key={m} on={opts.chatMode === m} onClick={() => set({ chatMode: m })}>
                   Chat: {m}
@@ -139,7 +143,7 @@ export default function DevPanels() {
             </Group>
 
             <Group title="Side panel">
-              {(['chat', 'log', 'players', 'ledger', 'stats', 'hands'] as const).map((t) => (
+              {(['chat', 'players', 'ledger', 'stats', 'hands'] as const).map((t) => (
                 <Chip key={t} on={panelOpen && panelTab === t} onClick={() => useUI.getState().openPanel(t)}>
                   {t}
                 </Chip>
