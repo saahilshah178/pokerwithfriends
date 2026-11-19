@@ -307,6 +307,14 @@ function SettingsDialog({ view, onClose }: { view: RoomView; onClose: () => void
               ]}
             />
           </div>
+          <div className="mt-2" />
+          <Toggle
+            label="Whispers"
+            help={draft.chat === 'off' ? 'Unavailable while chat is off.' : 'Players can send private messages to each other.'}
+            checked={draft.whispers && draft.chat !== 'off'}
+            disabled={draft.chat === 'off'}
+            onChange={(v) => set('whispers', v)}
+          />
           <Grid className="mt-3">
             <Field
               label="Value of one chip"

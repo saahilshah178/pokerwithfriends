@@ -174,8 +174,14 @@ const baseYou: RoomView['you'] = {
 };
 
 let chatId = 1;
-function msg(minute: number, playerId: string | null, name: string, text: string): ChatMessage {
-  return { id: chatId++, t: T0 + minute * MIN, playerId, name, text };
+function msg(
+  minute: number,
+  playerId: string | null,
+  name: string,
+  text: string,
+  to: ChatMessage['to'] = null,
+): ChatMessage {
+  return { id: chatId++, t: T0 + minute * MIN, playerId, name, text, to };
 }
 
 export const fixtureChat: ChatMessage[] = [
@@ -193,6 +199,8 @@ export const fixtureChat: ChatMessage[] = [
   msg(21, 'p-grace', 'Grace', 'watching from the rail 👀'),
   msg(30, 'p-eve', 'Eve', 'busted, host can I get a restock?'),
   msg(31, 'p-carol', 'Carol', 'nh'),
+  msg(32, 'p-bob', 'Bob', 'psst, are you folding that flush draw?', { playerId: 'p-alice', name: 'Alice' }),
+  msg(33, 'p-alice', 'Alice', 'Only if he keeps betting big. Do not tell Eve.', { playerId: 'p-bob', name: 'Bob' }),
 ];
 
 /** A simple hand: preflop raise, c-bet, fold. Rabbit hunt revealed turn and river. */

@@ -9,6 +9,7 @@ import type {
   ServerMessage,
 } from '@pwf/shared';
 import { create } from 'zustand';
+import { useUI } from './ui';
 
 export type ConnectionStatus = 'idle' | 'connecting' | 'open' | 'reconnecting' | 'closed';
 
@@ -124,9 +125,16 @@ export const useRoom = create<RoomStore>((set, get) => ({
         emitGameEvents(message.events);
         break;
       }
-      case 'chat':
+      case 'chat': {
+        const m = message.message;
+        const ui = useUI.getState();
+        const looking = ui.panelOpen && ui.panelTab === 'chat';
+        if (m.to && m.playerId !== null && m.playerId !== get().view?.you.playerId && !looking) {
+          get().toast(`${m.name} whispered to you`, 'info');
+        }
         set((s) => ({ chat: [...s.chat, message.message].slice(-MAX_CHAT), unreadChat: s.unreadChat + 1 }));
         break;
+      }
       case 'hands':
         set((s) => {
           const known = new Set(s.hands.map((h) => h.n));

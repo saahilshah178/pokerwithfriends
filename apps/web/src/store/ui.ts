@@ -13,6 +13,8 @@ interface UIStore {
   replayHand: number | null;
   /** Player to highlight in the Players tab (set when a seat is clicked). */
   focusedPlayerId: string | null;
+  /** Player id chat messages are whispered to; null = everyone. */
+  whisperTo: string | null;
 
   openPanel: (tab?: PanelTab) => void;
   closePanel: () => void;
@@ -22,6 +24,10 @@ interface UIStore {
   openReplay: (hand: number) => void;
   /** Open the Players tab focused on one player. */
   focusPlayer: (playerId: string | null) => void;
+  /** Choose who the chat composer sends to (null = everyone). */
+  setWhisperTo: (playerId: string | null) => void;
+  /** Open the Chat tab ready to whisper to one player. */
+  whisper: (playerId: string) => void;
 }
 
 const wide = typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches;
@@ -32,6 +38,7 @@ export const useUI = create<UIStore>((set, get) => ({
   modal: null,
   replayHand: null,
   focusedPlayerId: null,
+  whisperTo: null,
 
   openPanel: (tab) => set({ panelOpen: true, panelTab: tab ?? get().panelTab }),
   closePanel: () => set({ panelOpen: false }),
@@ -45,4 +52,6 @@ export const useUI = create<UIStore>((set, get) => ({
   openReplay: (hand) => set({ modal: 'replay', replayHand: hand }),
   focusPlayer: (playerId) =>
     set(playerId ? { focusedPlayerId: playerId, panelOpen: true, panelTab: 'players' } : { focusedPlayerId: null }),
+  setWhisperTo: (playerId) => set({ whisperTo: playerId }),
+  whisper: (playerId) => set({ whisperTo: playerId, panelOpen: true, panelTab: 'chat' }),
 }));
