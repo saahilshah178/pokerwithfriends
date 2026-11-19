@@ -149,3 +149,52 @@ describe('names', () => {
     expect(player(h, 'b').name.length).toBeLessThanOrEqual(20);
   });
 });
+
+describe('views say what is about to happen', () => {
+  it('marks a player who stands up or is removed mid-hand as leaving until the hand ends', () => {
+    const h = setupTable({ others: 2, start: true });
+    const conns = connsOf(2);
+    playUntil(h, conns, () => h.state.hand !== null && actorConn(h, conns) !== null);
+    const actor = actorConn(h, conns)!;
+    const bystander = conns.find((c) => c !== actor)!;
+    h.send(bystander, { type: 'stand' });
+    expect(player(h, bystander, actor).leaving).toBe(true);
+    expect(player(h, bystander, actor).seat, 'keeps the seat while the hand is live').not.toBeNull();
+    expect(player(h, actor, actor).leaving).toBe(false);
+    const hand = h.state.hand!.state.n;
+    playUntil(h, conns, () => h.state.handCount >= hand);
+    expect(player(h, bystander, actor).seat).toBeNull();
+    expect(player(h, bystander, actor).leaving).toBe(false);
+  });
+
+  it('exposes a pending end of game', () => {
+    const h = setupTable({ others: 1, start: true });
+    const conns = connsOf(1);
+    playUntil(h, conns, () => actorConn(h, conns) !== null);
+    expect(h.view('p1').endAfterHand).toBe(false);
+    h.host({ cmd: 'endGame' });
+    expect(h.view('p1').endAfterHand).toBe(true);
+    expect(h.view('p1').phase).toBe('running');
+    playUntil(h, conns, () => h.state.phase === 'ended');
+    expect(h.view('p1').endAfterHand).toBe(false);
+  });
+
+  it('tells a player which of their own cards the table has seen', () => {
+    const h = setupTable({ others: 1, start: true, settings: { nextHandDelaySec: 30 } });
+    const conns = connsOf(1);
+    // Someone folds preflop, so nothing is shown at showdown.
+    playUntil(h, conns, () => actorConn(h, conns) !== null);
+    const folder = actorConn(h, conns)!;
+    h.actFor(folder, 'fold');
+    const winner = conns.find((c) => c !== folder)!;
+    expect(h.view(winner).you.canShow).toBe(true);
+    expect(h.view(winner).you.shownCards).toEqual([false, false]);
+    h.send(winner, { type: 'show', cards: 1 });
+    expect(h.view(winner).you.shownCards).toEqual([false, true]);
+    expect(h.view(folder).you.shownCards).toEqual([false, false]);
+    h.send(winner, { type: 'show', cards: 'both' });
+    expect(h.view(winner).you.shownCards).toEqual([true, true]);
+    expect(h.view(winner).you.canShow).toBe(false);
+    expect(h.internalErrors).toEqual([]);
+  });
+});

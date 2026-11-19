@@ -311,6 +311,7 @@ export function statusInfo(view: RoomView): { text: string; tone: string; dot: s
     case 'ended':
       return { text: 'Game over', tone: 'text-muted', dot: 'bg-faint' };
     default:
+      if (view.endAfterHand) return { text: 'Ending after this hand', tone: 'text-warn', dot: 'bg-warn' };
       if (view.stopAfterHand) return { text: 'Pausing after this hand', tone: 'text-warn', dot: 'bg-warn' };
       return {
         text: view.hand ? `Hand #${view.hand.n}` : 'Running',
@@ -368,8 +369,8 @@ function HostControls({ view, onEnd }: { view: RoomView; onEnd: () => void }) {
         </button>
       )}
       {(phase === 'running' || phase === 'paused') && (
-        <button type="button" className="btn btn-ghost btn-sm hover:!text-danger" onClick={onEnd}>
-          <CircleStop size={13} /> End
+        <button type="button" className="btn btn-ghost btn-sm hover:!text-danger" onClick={onEnd} disabled={view.endAfterHand}>
+          <CircleStop size={13} /> {view.endAfterHand ? 'Ending…' : 'End'}
         </button>
       )}
       {phase === 'ended' && (

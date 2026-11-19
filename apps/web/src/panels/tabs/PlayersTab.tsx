@@ -299,6 +299,8 @@ function PlayerRow({
               </Badge>
             )}
             {p.status === 'busted' && <Badge className="bg-danger/15 text-danger">Busted</Badge>}
+            {p.leaving && <Badge className="bg-warn/15 text-warn">Leaving after this hand</Badge>}
+            {p.waitingForBigBlind && <Badge className="bg-surface-3 text-muted">Waiting for big blind</Badge>}
             {!p.connected && !p.isBot && (
               <Badge className="bg-surface-3 text-muted" title="Not connected right now">
                 <WifiOff size={10} /> Offline

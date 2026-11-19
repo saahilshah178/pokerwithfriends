@@ -140,6 +140,11 @@ export interface PlayerView {
    * orbit, so that nobody skips the big blind and nobody else pays it twice.
    */
   waitingForBigBlind: boolean;
+  /**
+   * Stood up or was removed during a live hand: they fold when the action
+   * reaches them and the seat is freed when the hand ends.
+   */
+  leaving: boolean;
 }
 
 export type ActionType = 'fold' | 'check' | 'call' | 'bet' | 'raise';
@@ -267,6 +272,8 @@ export interface YouView {
   mustVoteRit: boolean;
   /** You may show your cards right now. */
   canShow: boolean;
+  /** Which of your two hole cards the whole table can already see. */
+  shownCards: [boolean, boolean];
   /** You may trigger a rabbit hunt right now. */
   canRabbit: boolean;
   /** You are busted and may rebuy (or ask the host to). */
@@ -346,6 +353,8 @@ export interface RoomView {
   phase: RoomPhase;
   /** Host asked to pause once the current hand is over. */
   stopAfterHand: boolean;
+  /** Host asked to end the game once the current hand is over. */
+  endAfterHand: boolean;
   settings: RoomSettings;
   hostId: string;
   you: YouView;

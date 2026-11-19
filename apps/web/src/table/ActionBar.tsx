@@ -89,7 +89,9 @@ function SeatedControls({ view, compact }: { view: RoomView; compact: boolean })
   const hand = view.hand;
   const pre = availablePreActions(view);
   const leavingHand = useLeavingHand((s) => s.hand);
-  const leaving = hand !== null && hand.stage !== 'complete' && leavingHand === hand.n;
+  // The server's flag also covers being removed by the host, and survives a reload.
+  const serverLeaving = view.players.find((p) => p.id === you.playerId)?.leaving ?? false;
+  const leaving = hand !== null && hand.stage !== 'complete' && (leavingHand === hand.n || serverLeaving);
 
   let main: ReactNode;
   if (leaving) main = <IdleStatus view={view} compact={compact} text="You'll leave your seat when this hand ends" />;
@@ -221,6 +223,7 @@ function IdleStatus({ view, compact, text: fixed }: { view: RoomView; compact: b
   else if (view.phase === 'ended') text = 'Game over';
   else if (me?.status === 'busted' || (me && me.stack === 0 && !hs)) text = 'You are out of chips';
   else if (me?.status === 'away') text = "You're sitting out";
+  else if (me?.waitingForBigBlind && !(hs && live)) text = "You'll be dealt in when the big blind reaches you";
   else if (hs && live && hs.folded) text = 'You folded';
   else if (hs && live && hs.allIn) text = "You're all-in";
   else if (hs && live) text = 'Waiting for others';
@@ -581,7 +584,9 @@ function AfterHand({ view, compact }: { view: RoomView; compact: boolean }) {
               <Eye size={15} /> Show cards
             </span>
           </button>
-          {([0, 1] as const).map((i) => (
+          {([0, 1] as const)
+            .filter((i) => !you.shownCards[i])
+            .map((i) => (
             <button
               key={i}
               type="button"

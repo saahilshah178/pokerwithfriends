@@ -37,6 +37,7 @@ export function player(id: string, name: string, seat: number | null, stack: num
     timeChips: 2,
     rebuys: 0,
     waitingForBigBlind: false,
+    leaving: false,
     place: null,
     ...extra,
   };
@@ -98,6 +99,7 @@ export function you(extra: Partial<YouView> = {}): YouView {
     legal: null,
     mustVoteRit: false,
     canShow: false,
+    shownCards: [false, false],
     canRabbit: false,
     canRebuy: false,
     seatRequested: false,
@@ -137,6 +139,7 @@ export function room(o: RoomOpts): RoomView {
     serverNow: Date.now(),
     phase: o.phase ?? 'running',
     stopAfterHand: o.stopAfterHand ?? false,
+    endAfterHand: false,
     settings,
     hostId: o.hostId ?? (o.you.isHost ? ME : 'maya'),
     you: o.you,

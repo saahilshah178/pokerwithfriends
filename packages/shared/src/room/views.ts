@@ -82,6 +82,7 @@ export function sharedView(s: RoomState, now: number): SharedView {
       rebuys: p.rebuys,
       place: p.place,
       waitingForBigBlind: waiting.has(p.id),
+      leaving: p.leaving !== null,
     }));
   const seats: (string | null)[] = Array.from({ length: s.settings.maxSeats }, () => null);
   for (const p of s.players) if (p.seat !== null && !p.removed && p.seat < seats.length) seats[p.seat] = p.id;
@@ -106,6 +107,7 @@ export function sharedView(s: RoomState, now: number): SharedView {
     serverNow: now,
     phase: s.phase,
     stopAfterHand: s.stopAfterHand,
+    endAfterHand: s.endAfterHand,
     settings: { ...s.settings, blindSchedule: { ...s.settings.blindSchedule, levels: s.settings.blindSchedule.levels.map((l) => ({ ...l })) } },
     hostId: s.hostId,
     players,
@@ -140,6 +142,11 @@ export function handView(s: RoomState, viewerSeat: number | null): HandView | nu
   return view;
 }
 
+function shownCardsOf(s: RoomState, handSeat: number | null): [boolean, boolean] {
+  const seat = handSeat === null ? undefined : s.hand?.state.seats.find((x) => x.seat === handSeat);
+  return seat ? [seat.shown[0], seat.shown[1]] : [false, false];
+}
+
 export function youView(s: RoomState, p: PlayerRec): YouView {
   const h = s.hand;
   const hs = handSeatOf(s, p.id);
@@ -156,6 +163,7 @@ export function youView(s: RoomState, p: PlayerRec): YouView {
     legal: st && hs !== null && !complete ? legalActionsFor(st, hs) : null,
     mustVoteRit,
     canShow: !!st && hs !== null && complete && s.settings.allowShowCards && canShowCards(st, hs),
+    shownCards: shownCardsOf(s, hs),
     canRabbit: !!st && hs !== null && complete && s.settings.rabbitHunt && canRabbitHunt(st),
     canRebuy: canRebuy(s, p),
     seatRequested: s.seatRequests.some((r) => r.playerId === p.id),

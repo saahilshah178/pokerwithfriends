@@ -426,6 +426,15 @@ function OccupiedSeat({
             <div className={clsx('pwf-bubble flex items-center gap-1 bg-surface-3 text-muted', compact ? 'px-1.5 py-0.5 text-[10px]' : 'px-2 py-0.5 text-[11px]')}>
               <Moon size={compact ? 9 : 11} /> Away
             </div>
+          ) : player.leaving ? (
+            <div className={clsx('pwf-bubble bg-surface-3 text-warn', compact ? 'px-1.5 py-0.5 text-[10px]' : 'px-2 py-0.5 text-[11px]')}>Leaving</div>
+          ) : player.waitingForBigBlind && !hs ? (
+            <div
+              className={clsx('pwf-bubble flex items-center gap-1 bg-surface-3 text-muted', compact ? 'px-1.5 py-0.5 text-[10px]' : 'px-2 py-0.5 text-[11px]')}
+              title="Dealt in when the big blind reaches this seat"
+            >
+              <Hourglass size={compact ? 9 : 11} /> Waiting for BB
+            </div>
           ) : null}
         </AnimatePresence>
       </div>
