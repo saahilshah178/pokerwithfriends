@@ -409,12 +409,18 @@ function OccupiedSeat({
       </div>
 
       {canRestock && (
-        <div className="absolute inset-x-0 z-30 flex justify-center" style={{ bottom: m.plateH + (compact ? 4 : 8) }}>
+        <div
+          className={clsx(
+            'absolute inset-x-0 z-30 flex',
+            compact && box.side === 'left' ? 'justify-start' : compact && box.side === 'right' ? 'justify-end' : 'justify-center',
+          )}
+          style={{ bottom: m.plateH + (compact ? 4 : 8) }}
+        >
           <button
             type="button"
             className={clsx(
               'flex items-center gap-1 rounded-full bg-gold font-semibold whitespace-nowrap text-black shadow-md hover:brightness-110',
-              compact ? 'h-8 px-3 text-xs' : 'h-9 px-3.5 text-[13px]',
+              compact ? 'h-8 px-2.5 text-[11px]' : 'h-9 px-3.5 text-[13px]',
             )}
             aria-label={`Restock ${player.name} with ${fmt(view.settings.rebuyAmount)}`}
             title={`Give ${player.name} ${fmt(view.settings.rebuyAmount)} chips`}
@@ -423,7 +429,7 @@ function OccupiedSeat({
               tableSendHost({ cmd: 'restock', playerId: player.id });
             }}
           >
-            <Plus size={compact ? 12 : 14} strokeWidth={3} />
+            {!compact && <Plus size={14} strokeWidth={3} />}
             Restock <span className="chips">{fmt(view.settings.rebuyAmount)}</span>
           </button>
         </div>
