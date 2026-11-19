@@ -207,6 +207,43 @@ async function main() {
       note('host has no chat box');
     }
 
+    // ── Host changes settings in the dialog; a guest sees them, read-only ──
+    await host.page.getByRole('button', { name: 'Game settings' }).click();
+    const dialog = host.page.getByRole('dialog');
+    await dialog.getByRole('radiogroup', { name: 'Blind increases' }).getByRole('radio', { name: 'Hands' }).click();
+    await dialog.locator('#set-timeChipSec').fill('45');
+    if (SHOTS) await host.page.screenshot({ path: `${SHOTS}/4-settings.png` });
+    await dialog.getByRole('button', { name: /Save changes/ }).click();
+    await sleep(800);
+    const guest = players[1];
+    await guest.page.getByRole('button', { name: 'Game settings' }).click();
+    const guestDialog = guest.page.getByRole('dialog');
+    const chipSeconds = await guestDialog.locator('#set-timeChipSec').inputValue().catch(() => null);
+    if (chipSeconds !== '45') note(`guest sees time chip seconds "${chipSeconds}", expected "45" after the host saved`);
+    const guestCanSave = await guestDialog.getByRole('button', { name: /Save changes/ }).isVisible().catch(() => false);
+    if (guestCanSave) note('a guest was offered a Save button in game settings');
+    await guest.page.keyboard.press('Escape');
+    const blindsText = await host.page.locator('header').first().innerText();
+    if (!/Lv \d|Level \d/i.test(blindsText)) note(`top bar does not show a blind level after enabling increases: "${blindsText.replace(/\s+/g, ' ')}"`);
+
+    // ── Every side-panel tab renders real game data ──
+    for (const tab of ['Log', 'Players', 'Ledger', 'Stats', 'Hands']) {
+      await host.page.getByRole('tab', { name: new RegExp(tab) }).click();
+      await sleep(500);
+      if (SHOTS) await host.page.screenshot({ path: `${SHOTS}/5-tab-${tab.toLowerCase()}.png` });
+    }
+
+    // ── Replay the first hand in the list to its end ──
+    const firstHand = host.page.getByRole('tabpanel').locator('li button').first();
+    const handRow = (await firstHand.count()) > 0 ? firstHand : host.page.locator('aside li button').first();
+    await handRow.click({ timeout: 5000 });
+    const replay = host.page.getByRole('dialog');
+    await replay.getByRole('button', { name: 'Next action' }).click({ timeout: 5000 });
+    await replay.getByRole('button', { name: 'Jump to end' }).click();
+    await sleep(400);
+    if (SHOTS) await host.page.screenshot({ path: `${SHOTS}/6-replay.png` });
+    await host.page.keyboard.press('Escape');
+
     if (SHOTS) {
       await host.page.screenshot({ path: `${SHOTS}/3-end-host.png` });
       await players[players.length - 1].page.screenshot({ path: `${SHOTS}/3-end-mobile.png` });
