@@ -5,6 +5,7 @@
  *     the host restocks them with the button next to their seat
  *   - there is no log tab and no way to rename yourself
  *   - the host can turn the Stats and Hands tabs off for everyone
+ *   - the seat you click is the spot you occupy, the same for every viewer
  *
  *   node e2e/host-tools.cjs --web http://localhost:5173 --server http://localhost:8787
  *   node e2e/host-tools.cjs --web https://pokerwithfriends.vercel.app \
@@ -70,7 +71,31 @@ async function main() {
     await guest.goto(`${WEB}/room/${code}`);
     await guest.getByPlaceholder('Your name').fill('Guesty');
     await guest.getByRole('button', { name: /Join table/ }).click();
-    await guest.getByRole('button', { name: /Sit in seat 2$/ }).click({ timeout: 15_000 });
+
+    // ── The seat you click is the seat you get, and nobody else moves ──
+    const centre = async (locator) => {
+      const box = await locator.first().boundingBox();
+      return box ? { x: box.x + box.width / 2, y: box.y + box.height / 2 } : null;
+    };
+    const apart = (a, b) => (a && b ? Math.hypot(a.x - b.x, a.y - b.y) : Number.POSITIVE_INFINITY);
+    const target = guest.getByRole('button', { name: /Sit in seat 5$/ });
+    await target.waitFor({ timeout: 15_000 });
+    const clicked = await centre(target);
+    const hostSeenByGuestBefore = await centre(guest.getByRole('button', { name: /^Hosty, / }));
+    const hostOwnBefore = await centre(host.getByRole('button', { name: /^Hosty, / }));
+    await target.click();
+    const mine = guest.getByRole('button', { name: /^Guesty, / });
+    await mine.waitFor({ timeout: 10_000 });
+    await sleep(600);
+    const landed = await centre(mine);
+    check(apart(clicked, landed) < 80, `clicking seat 5 seats you at that spot (moved ${Math.round(apart(clicked, landed))}px)`);
+    check(
+      apart(hostSeenByGuestBefore, await centre(guest.getByRole('button', { name: /^Hosty, / }))) < 5,
+      'the other players stay where they were when you sit down',
+    );
+    const guestSeenByHost = await centre(host.getByRole('button', { name: /^Guesty, / }));
+    check(apart(landed, guestSeenByHost) < 80, 'the host sees you in that same spot');
+    check(apart(hostOwnBefore, await centre(host.getByRole('button', { name: /^Hosty, / }))) < 5, "the host's own seat does not move either");
 
     // ── The panel has no log and offers no rename ──
     const tabs = await host.getByRole('tab').allInnerTexts();
