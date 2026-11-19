@@ -2,7 +2,7 @@
  * Hand-written RoomView fixtures for the /dev/table gallery. Each is a
  * function so deadlines are fresh (relative to now) every time one is loaded.
  */
-import type { RoomView } from '@pwf/shared';
+import type { PlayerView, RoomView } from '@pwf/shared';
 import { blinds, bot, cards, hand, hole, inSec, ME, player, room, seatView, you } from './build';
 
 export interface Fixture {
@@ -564,38 +564,113 @@ const waiting: Fixture = {
     }),
 };
 
-const bustedRebuy = (approval: boolean, requested: boolean): Fixture => ({
-  id: approval ? (requested ? 'busted-requested' : 'busted-approval') : 'busted-rebuy',
-  label: approval ? (requested ? 'Busted, rebuy requested' : 'Busted, rebuy needs approval') : 'Busted with auto rebuy',
+const bustedHand = () =>
+  hand({
+    n: 23,
+    street: 'flop',
+    boards: [cards('5h 5c Td')],
+    buttonSeat: 4,
+    sbSeat: 5,
+    bbSeat: 0,
+    seats: [
+      seatView(0, 'maya', { committed: 60, bet: 80, lastAction: { type: 'bet', amount: 80, allIn: false } }),
+      seatView(1, 'jo', { committed: 60 }),
+      seatView(5, 'alex', { committed: 60, folded: true, cards: null }),
+    ],
+    pots: [{ amount: 180, eligible: [0, 1] }],
+    totalPot: 260,
+    toAct: 1,
+    seq: 12,
+    actionDeadline: inSec(25),
+    actionTotalMs: 30_000,
+    currentBet: 80,
+  });
+
+const bustOut = (ids: string[]) => (p: PlayerView): PlayerView => (ids.includes(p.id) ? { ...p, stack: 0, status: 'busted' as const } : p);
+
+const bustedPlayer: Fixture = {
+  id: 'busted-player',
+  label: 'Busted, host can restock',
   group: 'States',
   build: () =>
     room({
-      settings: { maxSeats: 6, rebuy: approval ? 'approval' : 'auto', rebuyAmount: 2000 },
-      players: sixMax([1450, 1840, 1940, 0, 2000, 2000]).map((p) => (p.id === ME ? { ...p, status: 'busted' as const } : p)),
-      you: you({ seat: 3, canRebuy: true, rebuyRequested: requested }),
-      rebuyRequests: requested ? [ME] : [],
-      hand: hand({
-        n: 23,
-        street: 'flop',
-        boards: [cards('5h 5c Td')],
-        buttonSeat: 4,
-        sbSeat: 5,
-        bbSeat: 0,
-        seats: [
-          seatView(0, 'maya', { committed: 60, bet: 80, lastAction: { type: 'bet', amount: 80, allIn: false } }),
-          seatView(1, 'jo', { committed: 60 }),
-          seatView(5, 'alex', { committed: 60, folded: true, cards: null }),
-        ],
-        pots: [{ amount: 180, eligible: [0, 1] }],
-        totalPot: 260,
-        toAct: 1,
-        seq: 12,
-        actionDeadline: inSec(25),
-        actionTotalMs: 30_000,
-        currentBet: 80,
-      }),
+      settings: { maxSeats: 6, rebuy: 'host', rebuyAmount: 2000 },
+      players: sixMax([1450, 1840, 1940, 0, 2000, 2000]).map(bustOut([ME])),
+      you: you({ seat: 3 }),
+      hand: bustedHand(),
     }),
-});
+};
+
+const bustedHost: Fixture = {
+  id: 'busted-host',
+  label: 'Host sees busted players (Restock)',
+  group: 'States',
+  build: () =>
+    room({
+      settings: { maxSeats: 6, rebuy: 'host', rebuyAmount: 2000 },
+      hostId: ME,
+      players: sixMax([1450, 1840, 1940, 2140, 0, 0]).map(bustOut(['b1', 'alex'])),
+      you: you({ seat: 3, isHost: true }),
+      hand: null,
+      phase: 'running',
+    }),
+};
+
+const bustedHostLive: Fixture = {
+  id: 'busted-host-live',
+  label: 'Host, busted opponents during a hand',
+  group: 'States',
+  build: () =>
+    room({
+      settings: { maxSeats: 6, rebuy: 'host', rebuyAmount: 2000 },
+      hostId: ME,
+      players: sixMax([1450, 1840, 1940, 2140, 0, 2000]).map(bustOut(['b1'])),
+      you: you({ seat: 3, isHost: true }),
+      hand: bustedHand(),
+    }),
+};
+
+const bustedElimination: Fixture = {
+  id: 'busted-elimination',
+  label: 'Busted in an elimination game',
+  group: 'States',
+  build: () =>
+    room({
+      settings: { maxSeats: 6, rebuy: 'off' },
+      players: sixMax([1450, 1840, 1940, 0, 2000, 2000]).map((p) => (p.id === ME ? { ...p, stack: 0, status: 'busted' as const, place: 5 } : p)),
+      you: you({ seat: 3 }),
+      hand: bustedHand(),
+    }),
+};
+
+const bustedTen: Fixture = {
+  id: 'busted-host-10',
+  label: '10 seats, host sees busted players',
+  group: 'Table sizes',
+  build: () => {
+    const v = bigTable(10, true).build();
+    const ids = v.players.filter((p) => p.id !== ME).slice(0, 4).map((p) => p.id);
+    v.settings = { ...v.settings, rebuy: 'host', rebuyAmount: 2000 };
+    v.players = v.players.map(bustOut(ids));
+    if (v.hand) v.hand = { ...v.hand, seats: v.hand.seats.filter((x) => !ids.includes(x.playerId)) };
+    return v;
+  },
+};
+
+const bustedTwo: Fixture = {
+  id: 'busted-host-2',
+  label: 'Heads-up, host sees busted opponent',
+  group: 'Table sizes',
+  build: () =>
+    room({
+      settings: { maxSeats: 2, rebuy: 'host', rebuyAmount: 2000 },
+      hostId: ME,
+      players: [riley(0, 4000), { ...bot('b1', 'Botvinnik', 1, 0, 'hard'), status: 'busted' as const }],
+      you: you({ seat: 0, isHost: true }),
+      phase: 'running',
+      hand: null,
+    }),
+};
 
 const spectator = (pending: boolean): Fixture => ({
   id: pending ? 'spectator-pending' : 'spectator',
@@ -798,9 +873,12 @@ export const FIXTURES: Fixture[] = [
   pausedGuest,
   stopAfterHand,
   waiting,
-  bustedRebuy(false, false),
-  bustedRebuy(true, false),
-  bustedRebuy(true, true),
+  bustedPlayer,
+  bustedHost,
+  bustedHostLive,
+  bustedElimination,
+  bustedTwo,
+  bustedTen,
   spectator(false),
   spectator(true),
   gameOver(true),
