@@ -231,7 +231,8 @@ function BlindsIndicator({ view, compact }: { view: RoomView; compact: boolean }
     } else {
       const n = b.remaining.value;
       const unit = b.remaining.unit === 'hands' ? (n === 1 ? 'hand' : 'hands') : n === 1 ? 'orbit' : 'orbits';
-      untilNext = `${n} ${unit}`;
+      // 0 left: the level is used up and the next deal raises the blinds.
+      untilNext = n <= 0 ? 'next hand' : `${n} ${unit}`;
       urgent = n <= 1;
     }
   }

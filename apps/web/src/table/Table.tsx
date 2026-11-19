@@ -89,6 +89,7 @@ function TableContents({ view, layout }: { view: RoomView; layout: TableLayout }
           fmt={fmt}
           toCenter={{ dx: layout.cx - box.x, dy: layout.cy - box.y }}
           anchor={{ dx: box.betX - box.x, dy: box.betY - box.y }}
+          room={box.hero ? heroRoom(layout, box) : undefined}
         />
       ))}
 
@@ -97,6 +98,26 @@ function TableContents({ view, layout }: { view: RoomView; layout: TableLayout }
       <Overlays view={view} layout={layout} />
     </>
   );
+}
+
+/**
+ * Free width beside the hero's name plate, up to the nearest seat level with
+ * it, for the hand-strength tag (left) and the action bubble (right).
+ */
+function heroRoom(layout: TableLayout, hero: SeatBox): { left: number; right: number } {
+  const plateTop = hero.y + hero.h / 2 - (layout.hero.plateH);
+  const plateBottom = hero.y + hero.h / 2;
+  let left = hero.x - hero.w / 2;
+  let right = layout.width - (hero.x + hero.w / 2);
+  for (const other of layout.seats) {
+    if (other === hero) continue;
+    const top = other.y - other.h / 2;
+    const bottom = other.y + other.h / 2;
+    if (bottom <= plateTop || top >= plateBottom) continue;
+    if (other.x < hero.x) left = Math.min(left, hero.x - hero.w / 2 - (other.x + other.w / 2));
+    else right = Math.min(right, other.x - other.w / 2 - (hero.x + hero.w / 2));
+  }
+  return { left: Math.max(0, left - 12), right: Math.max(0, right - 12) };
 }
 
 function Bet({

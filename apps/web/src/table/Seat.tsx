@@ -23,6 +23,8 @@ interface SeatProps {
   toCenter: { dx: number; dy: number };
   /** Offset from the seat centre to its bet position (in front of the seat). */
   anchor: { dx: number; dy: number };
+  /** Your own seat: free width on each side of the name plate, for the tags drawn there. */
+  room?: { left: number; right: number };
 }
 
 export function Seat(props: SeatProps) {
@@ -226,6 +228,7 @@ function OccupiedSeat({
   fmt,
   toCenter,
   anchor,
+  room,
   player,
   style,
 }: SeatProps & { player: PlayerView; style: CSSProperties }) {
@@ -255,9 +258,19 @@ function OccupiedSeat({
   // Once cards are on their backs (runout, showdown) the hand and its odds replace the action bubble.
   const revealing = showdownish || hand?.stage === 'runout' || hand?.stage === 'ritVote';
   const bubble = hs && !revealing ? bubbleFor(hs, fmt) : null;
-  const desc = hs?.handDesc && bothVisible && !folded && revealing ? hs.handDesc : null;
+  // `handDesc` is for the first board only; after a run-twice, name the hands that actually won.
+  const wonWith =
+    complete && hand && hand.boards.length > 1 && hand.results
+      ? [...new Set(hand.results.filter((r) => r.handDesc && r.winners.some((w) => w.seat === box.seat)).map((r) => r.handDesc!))]
+      : [];
+  const desc =
+    hs?.handDesc && bothVisible && !folded && revealing ? (wonWith.length > 0 ? wonWith.join(' · ') : hs.handDesc) : null;
   const equity = hs?.equity != null && !complete && !folded ? Math.round(hs.equity * 100) : null;
-  const heroDesc = box.hero && showHandStrength && hs?.handDesc && !revealing && !folded ? hs.handDesc : null;
+  // Your action bubble goes beside your plate, or above it like everyone else's when a neighbour is too close.
+  const bubbleBeside = box.hero && (room?.right ?? Infinity) >= (compact ? 80 : 110);
+  // Beside your own plate; skipped when a neighbouring seat leaves no room for it.
+  const heroDesc =
+    box.hero && showHandStrength && hs?.handDesc && !revealing && !folded && (room?.left ?? Infinity) >= 64 ? hs.handDesc : null;
 
   const animateDeal = animations && hand !== null && dealHand === hand.n;
   const nameSize = compact ? 'text-[11px]' : box.hero ? 'text-[13px]' : 'text-xs';
@@ -347,6 +360,7 @@ function OccupiedSeat({
               'pwf-bubble truncate border border-white/10 bg-black/65 font-semibold text-ink',
               compact ? 'max-w-[110px] px-2 py-0.5 text-[10px]' : 'max-w-[220px] px-2.5 py-1 text-xs',
             )}
+            style={room ? { maxWidth: Math.min(room.left, compact ? 110 : 220) } : undefined}
             title={heroDesc}
           >
             {heroDesc}
@@ -393,8 +407,8 @@ function OccupiedSeat({
 
       {/* Action bubble or away marker: just above the plate (beside it for your own seat) */}
       <div
-        className={clsx('pointer-events-none absolute z-20 flex', box.hero ? 'items-center' : 'inset-x-0 justify-center')}
-        style={box.hero ? { left: box.w + 8, bottom: 0, height: m.plateH } : { bottom: m.plateH + 2 }}
+        className={clsx('pointer-events-none absolute z-20 flex', bubbleBeside ? 'items-center' : 'inset-x-0 justify-center')}
+        style={bubbleBeside ? { left: box.w + 8, bottom: 0, height: m.plateH } : { bottom: m.plateH + 2 }}
       >
         <AnimatePresence mode="popLayout">
           {bubble ? (

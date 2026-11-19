@@ -226,7 +226,7 @@ function Below({
         {shown.map((line, i) => (
           <div
             key={i}
-            className={clsx('max-w-full font-semibold text-gold drop-shadow-[0_1px_2px_rgb(0_0_0/0.8)]', compact && 'truncate')}
+            className={clsx('max-w-full font-semibold text-gold drop-shadow-[0_1px_2px_rgb(0_0_0/0.8)]', compact && 'line-clamp-2')}
             title={line}
           >
             {line}
