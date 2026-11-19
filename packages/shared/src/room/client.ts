@@ -27,7 +27,7 @@ import { fmtChips } from './format';
 import { applyStep, storeHandRecord } from './flow';
 import { handleHostCommand } from './host';
 import { sitPlayer, standPlayer } from './seats';
-import { findPlayer, handLive, handSeatOf, playerAtSeat, type Ctx, type PlayerRec } from './state';
+import { canSeeChat, findPlayer, handLive, handSeatOf, playerAtSeat, type Ctx, type PlayerRec } from './state';
 import { isInt, type Msg } from './validate';
 
 export function handleClientMessage(c: Ctx, connId: string, p: PlayerRec, m: Msg): void {
@@ -209,15 +209,35 @@ function chat(c: Ctx, connId: string, p: PlayerRec, m: Msg): void {
   if (text.length === 0 || text.length > MAX_CHAT_LENGTH) {
     return c.error(connId, 'bad_request', `Messages must be 1 to ${MAX_CHAT_LENGTH} characters`);
   }
+  const whisper = m.to !== undefined && m.to !== null;
+  if (whisper && typeof m.to !== 'string') return c.error(connId, 'bad_request', '`to` must be a player id');
   if (s.settings.chat === 'off') return c.error(connId, 'not_allowed', 'Chat is turned off');
   if (s.settings.chat === 'seated' && p.seat === null) return c.error(connId, 'not_allowed', 'Only seated players can chat');
+  let to: PlayerRec | null = null;
+  if (whisper) {
+    if (!s.settings.whispers) return c.error(connId, 'not_allowed', 'Whispers are turned off');
+    const target = findPlayer(s, m.to);
+    if (!target) return c.error(connId, 'bad_request', 'No such player');
+    if (target.id === p.id) return c.error(connId, 'bad_request', 'You cannot whisper to yourself');
+    if (target.isBot) return c.error(connId, 'not_allowed', 'You cannot whisper to a bot');
+    to = target;
+  }
   p.chatTimes = p.chatTimes.filter((t) => t > c.now - CHAT_RATE_WINDOW_MS && t <= c.now);
   if (p.chatTimes.length >= CHAT_RATE_COUNT) return c.error(connId, 'rate_limited', 'You are sending messages too fast');
   p.chatTimes.push(c.now);
-  const message: ChatMessage = { id: s.nextChatId++, t: c.now, playerId: p.id, name: p.name, text };
+  const message: ChatMessage = {
+    id: s.nextChatId++,
+    t: c.now,
+    playerId: p.id,
+    name: p.name,
+    text,
+    to: to ? { playerId: to.id, name: to.name } : null,
+  };
   s.chat.push(message);
   if (s.chat.length > CHAT_HISTORY) s.chat.splice(0, s.chat.length - CHAT_HISTORY);
-  for (const conn of s.conns) c.send(conn.id, { type: 'chat', message });
+  for (const conn of s.conns) {
+    if (canSeeChat(message, conn.playerId)) c.send(conn.id, { type: 'chat', message });
+  }
 }
 
 function emote(c: Ctx, connId: string, p: PlayerRec, m: Msg): void {

@@ -27,7 +27,20 @@ export function restoreRoom(snapshot: RoomSnapshot, deps: RoomDeps): RoomApi {
   if (typeof v !== 'number' || !Number.isInteger(v) || v < 1 || v > SNAPSHOT_VERSION) {
     throw new Error(`restoreRoom: unsupported snapshot version ${String(v)}`);
   }
-  return new Room(v === SNAPSHOT_VERSION ? (snapshot as unknown as RoomState) : upgradeSnapshot(snapshot), deps);
+  return new Room(fillLateFields(v === SNAPSHOT_VERSION ? (snapshot as unknown as RoomState) : upgradeSnapshot(snapshot)), deps);
+}
+
+/**
+ * Fields added without a version bump: snapshots saved before them lack
+ * them. Chat messages without `to` are table chat; `settings.whispers`
+ * gets its default.
+ */
+function fillLateFields(s: RoomState): RoomState {
+  if (Array.isArray(s.chat)) {
+    for (const m of s.chat) if (m.to === undefined) m.to = null;
+  }
+  if (s.settings && typeof s.settings.whispers !== 'boolean') s.settings.whispers = DEFAULT_SETTINGS.whispers;
+  return s;
 }
 
 /**

@@ -58,6 +58,7 @@ const LABELS: Partial<Record<keyof RoomSettings, string>> = {
   stats: 'stats',
   handHistory: 'hand history',
   chat: 'chat',
+  whispers: 'whispers',
   chipValue: 'chip value',
   currency: 'currency',
 };
