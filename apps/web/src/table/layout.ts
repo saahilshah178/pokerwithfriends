@@ -233,7 +233,7 @@ export function computeLayout(
     // Dealer button: beside the bet, perpendicular to the inward direction.
     const px = -pt.ny;
     const py = pt.nx;
-    const off = compact ? 30 : 44;
+    const off = compact ? 36 : 50;
     let btnX = bx + px * off;
     let btnY = by + py * off;
     if (sideStraight) {

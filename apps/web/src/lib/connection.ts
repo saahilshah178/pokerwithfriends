@@ -5,6 +5,10 @@ import { roomSocketUrl } from './config';
 import { getName, getToken } from './identity';
 
 const PING_MS = 25_000;
+/** With no message at all (not even a pong) for this long, the socket is treated as dead. */
+const SILENCE_MS = PING_MS + 10_000;
+/** After the tab becomes visible again, how long a ping may take to be answered. */
+const WAKE_CHECK_MS = 5_000;
 const BACKOFF_MS = [300, 800, 1500, 3000, 5000];
 
 /** One live connection to a room, with automatic reconnects. */
@@ -14,6 +18,9 @@ class RoomConnection {
   private closedByUs = false;
   private pingTimer: number | null = null;
   private retryTimer: number | null = null;
+  private wakeTimer: number | null = null;
+  /** When the last message arrived on the current socket. */
+  private lastHeard = 0;
 
   constructor(readonly code: string) {}
 
@@ -52,13 +59,18 @@ class RoomConnection {
       if (this.socket !== socket) return;
       const hello: ClientMessage = { type: 'hello', protocol: PROTOCOL_VERSION, token: getToken(), name: getName() };
       socket.send(JSON.stringify(hello));
+      this.lastHeard = Date.now();
       this.pingTimer = window.setInterval(() => {
-        if (socket.readyState === WebSocket.OPEN) socket.send(KEEPALIVE_PING);
+        // A connection that went quiet (sleep, network switch) may never report closing; replace it.
+        if (Date.now() - this.lastHeard > SILENCE_MS) this.lost(socket);
+        else if (socket.readyState === WebSocket.OPEN) socket.send(KEEPALIVE_PING);
       }, PING_MS);
     };
 
     socket.onmessage = (event) => {
-      if (this.socket !== socket || typeof event.data !== 'string' || event.data === KEEPALIVE_PONG) return;
+      if (this.socket !== socket) return;
+      this.lastHeard = Date.now();
+      if (typeof event.data !== 'string' || event.data === KEEPALIVE_PONG) return;
       let message: ServerMessage;
       try {
         message = JSON.parse(event.data) as ServerMessage;
@@ -72,24 +84,28 @@ class RoomConnection {
       useRoom.getState().receive(message);
     };
 
-    socket.onclose = () => {
-      if (this.socket !== socket) return;
-      this.socket = null;
-      this.clearTimers();
-      if (this.closedByUs) return;
-      if (useRoom.getState().fatalError) {
-        useRoom.getState().setStatus('closed');
-        return;
-      }
-      useRoom.getState().setStatus('reconnecting');
-      const delay = BACKOFF_MS[Math.min(this.attempts, BACKOFF_MS.length - 1)] ?? 5000;
-      this.attempts += 1;
-      this.retryTimer = window.setTimeout(() => this.open(), delay);
-    };
+    socket.onclose = () => this.lost(socket);
 
     socket.onerror = () => {
       // onclose always follows; reconnect logic lives there.
     };
+  }
+
+  /** The socket closed or went silent: show it and try again shortly. */
+  private lost(socket: WebSocket): void {
+    if (this.socket !== socket) return;
+    this.socket = null;
+    this.clearTimers();
+    if (socket.readyState === WebSocket.CONNECTING || socket.readyState === WebSocket.OPEN) socket.close();
+    if (this.closedByUs) return;
+    if (useRoom.getState().fatalError) {
+      useRoom.getState().setStatus('closed');
+      return;
+    }
+    useRoom.getState().setStatus('reconnecting');
+    const delay = BACKOFF_MS[Math.min(this.attempts, BACKOFF_MS.length - 1)] ?? 5000;
+    this.attempts += 1;
+    this.retryTimer = window.setTimeout(() => this.open(), delay);
   }
 
   private onOnline = (): void => {
@@ -97,14 +113,27 @@ class RoomConnection {
   };
 
   private onVisible = (): void => {
-    if (document.visibilityState === 'visible') this.onOnline();
+    if (document.visibilityState !== 'visible') return;
+    this.onOnline();
+    // Back from the background: make sure the socket still works.
+    const socket = this.socket;
+    if (socket?.readyState !== WebSocket.OPEN) return;
+    const asked = Date.now();
+    socket.send(KEEPALIVE_PING);
+    if (this.wakeTimer !== null) window.clearTimeout(this.wakeTimer);
+    this.wakeTimer = window.setTimeout(() => {
+      this.wakeTimer = null;
+      if (this.lastHeard < asked) this.lost(socket);
+    }, WAKE_CHECK_MS);
   };
 
   private clearTimers(): void {
     if (this.pingTimer !== null) window.clearInterval(this.pingTimer);
     if (this.retryTimer !== null) window.clearTimeout(this.retryTimer);
+    if (this.wakeTimer !== null) window.clearTimeout(this.wakeTimer);
     this.pingTimer = null;
     this.retryTimer = null;
+    this.wakeTimer = null;
   }
 }
 

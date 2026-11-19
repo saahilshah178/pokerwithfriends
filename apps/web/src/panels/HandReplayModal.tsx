@@ -10,7 +10,7 @@ import { usePrefs } from '../store/prefs';
 import { useRoom } from '../store/room';
 import { useUI } from '../store/ui';
 import './panels.css';
-import { STREET_LABEL, buildFrames, describeAction, potName } from './replay';
+import { STREET_LABEL, buildFrames, describeAction, potName, wentAllIn } from './replay';
 import type { ReplayFrame, ReplaySeat } from './replay';
 import { sendQuietly, timeOfDay } from './ui';
 
@@ -160,7 +160,7 @@ function Replay({ record }: { record: HandRecord }) {
                 <ActionItem current={index === i + 1} onClick={() => go(i + 1)}>
                   <span className="min-w-0 leading-snug">
                     <span className="font-medium text-ink">{name}</span>{' '}
-                    <span className={clsx(a.type === 'fold' ? 'text-faint' : 'text-muted', a.allIn && 'text-warn')}>
+                    <span className={clsx(a.type === 'fold' ? 'text-faint' : 'text-muted', wentAllIn(a) && 'text-warn')}>
                       {describeAction(a, formatChips)}
                     </span>
                   </span>
@@ -307,15 +307,16 @@ function SeatRow({ s, record, frame, acting }: { s: ReplaySeat; record: HandReco
           ) : s.folded ? (
             'Folded'
           ) : s.last ? (
-            <span className={clsx(s.last.allIn && 'text-warn', acting && 'text-ink')}>{describeAction(s.last, formatChips)}</span>
+            <span className={clsx(wentAllIn(s.last) && 'text-warn', acting && 'text-ink')}>{describeAction(s.last, formatChips)}</span>
           ) : s.allIn ? (
             <span className="text-warn">All-in</span>
           ) : null}
         </p>
       </div>
       <div className="flex shrink-0 gap-0.5">
-        {s.cards ? (
-          s.cards.map((c, i) => <PlayingCard key={i} card={c} size="xs" dimmed={s.folded} />)
+        {s.cards || !(s.folded || s.mucked || frame.final) ? (
+          // Cards that were never shown stay face down until the player folds or mucks them.
+          (s.cards ?? [null, null]).map((c, i) => <PlayingCard key={i} card={c} size="xs" dimmed={s.folded} />)
         ) : (
           <span className="text-[11px] italic text-faint">mucked</span>
         )}

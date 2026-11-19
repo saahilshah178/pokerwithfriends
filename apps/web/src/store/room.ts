@@ -124,6 +124,7 @@ export const useRoom = create<RoomStore>((set, get) => ({
           // History may have moved on while we were away; reload on demand.
           hands: [],
           handsMore: true,
+          handRecords: {},
         });
         break;
       case 'state': {

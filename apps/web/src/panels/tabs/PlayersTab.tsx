@@ -335,6 +335,13 @@ function HostActions({ player: p, view }: { player: PlayerView; view: RoomView }
   const isMe = p.id === view.you.playerId;
   const [stack, setStack] = useState(p.stack);
   const [chips, setChips] = useState(p.timeChips);
+  // Follow the live values (hands played, time chips used) unless the host is editing them.
+  const [shown, setShown] = useState({ stack: p.stack, chips: p.timeChips });
+  if (shown.stack !== p.stack || shown.chips !== p.timeChips) {
+    if (stack === shown.stack) setStack(p.stack);
+    if (chips === shown.chips) setChips(p.timeChips);
+    setShown({ stack: p.stack, chips: p.timeChips });
+  }
   const emptySeats = view.seats.map((id, i) => (id === null ? i : -1)).filter((i) => i >= 0);
   const [seat, setSeat] = useState<number | ''>('');
   const L = SETTINGS_LIMITS;

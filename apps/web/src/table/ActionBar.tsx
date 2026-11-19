@@ -3,6 +3,7 @@ import clsx from 'clsx';
 import { Check, ChevronUp, Coffee, Eye, Hourglass, LogOut, Rabbit, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { create } from 'zustand';
 import { Modal } from '../components/Modal';
 import { PlayingCard } from '../components/PlayingCard';
 import { formatChips, useChipFormat } from '../lib/format';
@@ -15,6 +16,13 @@ import { availablePreActions, pendingCallAmount, usePreAction } from './preActio
 import type { PreActionKind } from './preActions';
 import { usePopover } from './TopBar';
 import { raisePresets, seatInHand } from './util';
+
+/**
+ * Hand during which you asked to leave your seat. The server keeps you seated
+ * until that hand ends (folding for you when your turn comes) and does not say
+ * so in the view, so this browser remembers it to show what is going on.
+ */
+const useLeavingHand = create<{ hand: number | null }>(() => ({ hand: null }));
 
 const EMOJIS = ['👍', '😂', '😮', '😭', '😡', '🔥', '🙏', '🤔', '💀', '🐟', '👏', '🍀'];
 
@@ -80,9 +88,12 @@ function SeatedControls({ view, compact }: { view: RoomView; compact: boolean })
   const you = view.you;
   const hand = view.hand;
   const pre = availablePreActions(view);
+  const leavingHand = useLeavingHand((s) => s.hand);
+  const leaving = hand !== null && hand.stage !== 'complete' && leavingHand === hand.n;
 
   let main: ReactNode;
-  if (you.mustVoteRit && hand?.ritVote) main = <RitPrompt deadline={hand.ritVote.deadline} compact={compact} />;
+  if (leaving) main = <IdleStatus view={view} compact={compact} text="You'll leave your seat when this hand ends" />;
+  else if (you.mustVoteRit && hand?.ritVote) main = <RitPrompt deadline={hand.ritVote.deadline} compact={compact} />;
   else if (you.legal && hand) main = <TurnControls view={view} legal={you.legal} compact={compact} />;
   else if (you.canShow || you.canRabbit) main = <AfterHand view={view} compact={compact} />;
   else if (pre.length > 0) main = <PreActions view={view} kinds={pre} compact={compact} />;
@@ -90,7 +101,7 @@ function SeatedControls({ view, compact }: { view: RoomView; compact: boolean })
 
   return (
     <>
-      <SecondaryControls view={view} compact={compact} />
+      {!leaving && <SecondaryControls view={view} compact={compact} />}
       <div className={clsx('flex min-h-[52px] min-w-0 flex-1 items-end', compact ? 'justify-center' : 'justify-end')}>{main}</div>
     </>
   );
@@ -101,7 +112,8 @@ function SecondaryControls({ view, compact }: { view: RoomView; compact: boolean
   const me = view.players.find((p) => p.id === you.playerId);
   const [confirmLeave, setConfirmLeave] = useState(false);
   const away = me?.status === 'away';
-  const inHand = !!seatInHand(view.hand, you.seat)?.cards && view.hand?.stage !== 'complete';
+  const hs = seatInHand(view.hand, you.seat);
+  const inHand = !!hs?.cards && !hs.folded && view.hand?.stage !== 'complete';
   const busted = me?.status === 'busted';
   const showSitOut = !busted && view.phase !== 'ended';
 
@@ -143,7 +155,10 @@ function SecondaryControls({ view, compact }: { view: RoomView; compact: boolean
                 type="button"
                 className="btn btn-danger"
                 onClick={() => {
-                  tableSend({ type: 'stand' });
+                  if (tableSend({ type: 'stand' }) && view.hand && view.hand.stage !== 'complete' && hs) {
+                    useLeavingHand.setState({ hand: view.hand.n });
+                    usePreAction.getState().set(null);
+                  }
                   setConfirmLeave(false);
                 }}
               >
@@ -196,12 +211,13 @@ function EmotePicker({ compact }: { compact: boolean }) {
   );
 }
 
-function IdleStatus({ view, compact }: { view: RoomView; compact: boolean }) {
+function IdleStatus({ view, compact, text: fixed }: { view: RoomView; compact: boolean; text?: string }) {
   const me = view.players.find((p) => p.id === view.you.playerId);
   const hs = seatInHand(view.hand, view.you.seat);
   const live = view.hand !== null && view.hand.stage !== 'complete';
   let text = '';
-  if (view.phase === 'lobby') text = 'Waiting for the game to start';
+  if (fixed) text = fixed;
+  else if (view.phase === 'lobby') text = 'Waiting for the game to start';
   else if (view.phase === 'ended') text = 'Game over';
   else if (me?.status === 'busted' || (me && me.stack === 0 && !hs)) text = 'You are out of chips';
   else if (me?.status === 'away') text = "You're sitting out";
@@ -209,8 +225,9 @@ function IdleStatus({ view, compact }: { view: RoomView; compact: boolean }) {
   else if (hs && live && hs.allIn) text = "You're all-in";
   else if (hs && live) text = 'Waiting for others';
   else if (live) text = "You'll be dealt in next hand";
+  else if (view.phase === 'paused') text = 'The game is paused';
   else text = 'Waiting for the next hand';
-  if (view.you.canRebuy) {
+  if (view.you.canRebuy && !fixed) {
     const rebuyLabel = view.settings.rebuy === 'approval' ? 'Request rebuy' : `Rebuy ${formatChips(view.settings.rebuyAmount)}`;
     return (
       <div className={clsx('flex items-center gap-3', compact && 'w-full justify-between')}>
@@ -390,7 +407,16 @@ function TurnControls({ view, legal, compact }: { view: RoomView; legal: LegalAc
       {compact && (
         <div className="-mt-1 flex items-center justify-between">
           <span className="text-xs font-semibold text-muted">{isBet ? 'Bet' : 'Raise to'}</span>
-          <button type="button" className="btn-icon h-8 w-8" onClick={() => setRaiseOpen(false)} aria-label="Close raise">
+          <button
+            type="button"
+            className="btn-icon h-8 w-8"
+            onClick={() => {
+              // Closing the sheet cancels the raise, so the button below does not keep an all-in style.
+              setRaiseOpen(false);
+              setAmount(min);
+            }}
+            aria-label="Close raise"
+          >
             <X size={16} />
           </button>
         </div>

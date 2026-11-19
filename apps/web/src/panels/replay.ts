@@ -73,6 +73,15 @@ export function buildFrames(record: HandRecord): ReplayFrame[] {
   });
 
   const collect = () => {
+    // Like the server, hand back the part of the highest bet nobody matched.
+    const byBet = [...seats].sort((a, b) => b.bet - a.bet);
+    const top = byBet[0];
+    const second = byBet[1]?.bet ?? 0;
+    if (top && top.bet > second) {
+      top.stack += top.bet - second;
+      top.bet = second;
+      if (top.stack > 0) top.allIn = false;
+    }
     for (const s of seats) {
       pot += s.bet;
       s.bet = 0;
@@ -119,6 +128,11 @@ export function buildFrames(record: HandRecord): ReplayFrame[] {
   return frames;
 }
 
+/** The action put the player all-in (show/muck entries also carry the flag, but say nothing new). */
+export function wentAllIn(a: HandRecordAction): boolean {
+  return a.allIn && BET_TYPES.has(a.type);
+}
+
 export function describeAction(a: HandRecordAction, fmt: (n: number) => string): string {
   let text: string;
   switch (a.type) {
@@ -153,7 +167,7 @@ export function describeAction(a: HandRecordAction, fmt: (n: number) => string):
       text = 'mucks';
       break;
   }
-  if (a.allIn) text += ' (all-in)';
+  if (wentAllIn(a)) text += ' (all-in)';
   if (a.auto) text += ' · auto';
   return text;
 }

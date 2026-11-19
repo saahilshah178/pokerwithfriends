@@ -30,7 +30,24 @@ function SettingsDialog({ view, onClose }: { view: RoomView; onClose: () => void
   const isHost = view.you.isHost;
   const base = view.settings;
   const [draft, setDraft] = useState<RoomSettings>(() => structuredClone(base));
-  const errors = useMemo(() => validateSettings(draft), [draft]);
+  // The settings the draft was started from. When the server sends different
+  // ones (saved from another tab, or adjusted by the server), fields the host
+  // has not touched follow them, so saving never reverts them by accident.
+  const [start, setStart] = useState<RoomSettings>(base);
+  if (JSON.stringify(start) !== JSON.stringify(base)) {
+    const edits: Partial<RoomSettings> = {};
+    for (const key of Object.keys(draft) as (keyof RoomSettings)[]) {
+      if (JSON.stringify(draft[key]) !== JSON.stringify(start[key])) (edits as Record<string, unknown>)[key] = draft[key];
+    }
+    setStart(base);
+    setDraft({ ...structuredClone(base), ...edits });
+  }
+  const highestSeat = view.seats.reduce((max, id, i) => (id !== null ? i : max), -1);
+  const errors = useMemo(() => {
+    const e = validateSettings(draft);
+    if (!e.maxSeats && highestSeat + 1 > draft.maxSeats) e.maxSeats = `Seat ${highestSeat + 1} is taken, so that player must move first.`;
+    return e;
+  }, [draft, highestSeat]);
   const patch = useMemo(() => settingsPatch(base, draft), [base, draft]);
   const changed = Object.keys(patch).length;
   const valid = Object.keys(errors).length === 0;
@@ -54,8 +71,6 @@ function SettingsDialog({ view, onClose }: { view: RoomView; onClose: () => void
     invalid: Boolean(errors[key]),
     ...opts,
   });
-
-  const highestSeat = view.seats.reduce((max, id, i) => (id !== null ? i : max), -1);
 
   return (
     <Modal
@@ -112,11 +127,7 @@ function SettingsDialog({ view, onClose }: { view: RoomView; onClose: () => void
               label="Seats at the table"
               htmlFor="set-maxSeats"
               error={errors.maxSeats}
-              help={
-                highestSeat + 1 > draft.maxSeats
-                  ? `Seat ${highestSeat + 1} is taken, so that player must move first.`
-                  : `${L.maxSeats.min} to ${L.maxSeats.max}.`
-              }
+              help={`${L.maxSeats.min} to ${L.maxSeats.max}.`}
             >
               <NumberInput {...num('maxSeats')} />
             </Field>
