@@ -87,6 +87,10 @@ Browser test with real pages (needs Playwright available on the machine, plus bo
 node e2e/play.cjs --players 3 --hands 3
 ```
 
+```bash
+node e2e/host-tools.cjs
+```
+
 ## Deploy
 
 **Web.** The Vercel project is connected to this repository: every push to `main` deploys to https://pokerwithfriends.vercel.app. `apps/web/.env.production` holds the public URL of the room server.
