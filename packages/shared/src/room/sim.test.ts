@@ -106,7 +106,7 @@ function randomPatch(rnd: (n: number) => number): Partial<RoomSettings> {
     () => ({ maxSeats: 2 + rnd(9) }),
     () => ({ startingStack: 200 + rnd(3000), seatApproval: rnd(3) === 0 }),
     () => ({ timeChips: rnd(3), timeChipSec: 5 + rnd(20), nextHandDelaySec: 1 + rnd(4) }),
-    () => ({ allowShowCards: rnd(2) === 0, rabbitHunt: rnd(2) === 0, chat: (['everyone', 'seated', 'off'] as const)[rnd(3)]! }),
+    () => ({ allowShowCards: rnd(2) === 0, rabbitHunt: rnd(2) === 0, chat: (['everyone', 'seated', 'off'] as const)[rnd(3)]!, whispers: rnd(4) !== 0 }),
   ];
   return options[rnd(options.length)]!();
 }
@@ -192,7 +192,14 @@ function simulateRoom(seed: number, targetHands: number, seen: Set<string>): { c
     }
     if (roll < 84 && c) {
       const r = rnd(6);
-      if (r === 0) h.send(c, { type: 'chat', text: `hi ${step}` });
+      if (r === 0) {
+        // Table chat or a whisper (sometimes to a bot, nobody or oneself); scanForLeaks checks whispers reach only their two parties.
+        if (rnd(2) === 0) h.send(c, { type: 'chat', text: `hi ${step}` });
+        else {
+          h.send(c, { type: 'chat', text: `psst secret ${step}`, to: pickPlayer() });
+          if (h.state.chat.at(-1)?.text === `psst secret ${step}`) seen.add('whisper');
+        }
+      }
       else if (r === 1) h.send(c, { type: 'emote', emoji: '🎉' });
       else if (r === 2) h.send(c, { type: 'getHands', limit: 1 + rnd(10) });
       else if (r === 3) {
@@ -346,7 +353,7 @@ describe('long seeded simulation', () => {
     }
     expect(calls).toBeGreaterThan(5000);
     // The chaos reached the interesting corners.
-    for (const k of ['phase:lobby', 'phase:running', 'phase:paused', 'phase:ended', 'stage:ritVote', 'stage:runout', 'stage:showdown', 'twice']) {
+    for (const k of ['phase:lobby', 'phase:running', 'phase:paused', 'phase:ended', 'stage:ritVote', 'stage:runout', 'stage:showdown', 'twice', 'whisper']) {
       expect(seen.has(k), k).toBe(true);
     }
     // Real bot decisions (Monte Carlo equity) make this much slower than the default timeout allows.
@@ -368,5 +375,13 @@ describe('harness self-checks', () => {
     const mine = { connId: 'p1', message: { ...fake.message, view: h.view('p1') } };
     expect(() => scanForLeaks(h.state, [mine as unknown as Outgoing])).not.toThrow();
     expect(() => restoreRoom({ v: 999 }, h.deps)).toThrow();
+    // ...and a whisper (or its text) sent to a third party.
+    h.connect('spec', 'spectator-1', 'Spec');
+    h.send('p1', { type: 'chat', text: 'between us two', to: h.playerId('h') });
+    const whisper = h.last('p1', 'chat')!;
+    expect(() => scanForLeaks(h.state, [{ connId: 'h', message: whisper }])).not.toThrow();
+    expect(() => scanForLeaks(h.state, [{ connId: 'spec', message: whisper }])).toThrow(/whisper/);
+    const quoted = { type: 'error', code: 'bad_request', message: 'between us two', fatal: false } as const;
+    expect(() => scanForLeaks(h.state, [{ connId: 'spec', message: quoted }])).toThrow(/leaked/);
   });
 });

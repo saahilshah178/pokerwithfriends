@@ -243,6 +243,11 @@ export function findPlayer(s: RoomState, id: unknown): PlayerRec | undefined {
   return s.players.find((p) => p.id === id && !p.removed);
 }
 
+/** Table chat is for everyone; a whisper only for its sender and recipient. */
+export function canSeeChat(m: ChatMessage, playerId: string): boolean {
+  return !m.to || m.playerId === playerId || m.to.playerId === playerId;
+}
+
 export function playerAtSeat(s: RoomState, seat: number): PlayerRec | undefined {
   return s.players.find((p) => p.seat === seat && !p.removed);
 }

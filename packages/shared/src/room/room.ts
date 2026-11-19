@@ -5,7 +5,7 @@ import { CHAT_HISTORY, DEFAULT_PLAYER_NAME, TOKEN_MAX_LENGTH, TOKEN_MIN_LENGTH }
 import { pump } from './flow';
 import { cleanName, uniqueName } from './format';
 import { dropIfGone } from './seats';
-import { handLive, newPlayer, randomId, type Ctx, type RoomState } from './state';
+import { canSeeChat, handLive, newPlayer, randomId, type Ctx, type RoomState } from './state';
 import type { Outgoing, RoomApi, RoomDeps, RoomSnapshot } from './types';
 import { isObject, type Msg } from './validate';
 import { ViewBuilder } from './views';
@@ -89,7 +89,7 @@ export class Room implements RoomApi, Ctx {
             type: 'welcome',
             protocol: PROTOCOL_VERSION,
             view: views.viewFor(p),
-            chat: s.chat.slice(-CHAT_HISTORY),
+            chat: s.chat.slice(-CHAT_HISTORY).filter((m) => canSeeChat(m, p.id)),
           });
         } else if (changed) {
           this.send(conn.id, { type: 'state', view: views.viewFor(p), events: this.events });

@@ -242,16 +242,33 @@ function cardsInJson(json: string): Card[] {
   return out;
 }
 
-/** Throws if any outgoing message carries a card its recipient may not see. */
+/**
+ * Throws if any outgoing message carries a card its recipient may not see,
+ * or a whisper (one still in the chat history) to someone who is neither
+ * its sender nor its recipient.
+ */
 export function scanForLeaks(s: RoomState, out: Outgoing[]): void {
+  const tableTexts = new Set(s.chat.filter((m) => !m.to).map((m) => m.text));
+  // Short texts could match by accident; a text also used in table chat is public anyway.
+  const whispers = s.chat.filter((m) => m.to && m.text.length >= 6 && !tableTexts.has(m.text));
   for (const o of out) {
     const conn = s.conns.find((c) => c.id === o.connId);
     const viewer = conn?.playerId ?? null;
     const m = o.message;
+    const json = JSON.stringify(m);
+    const chats = m.type === 'chat' ? [m.message] : m.type === 'welcome' ? m.chat : [];
+    for (const cm of chats) {
+      if (cm.to && cm.playerId !== viewer && cm.to.playerId !== viewer) throw new Error(`whisper ${cm.id} sent to ${o.connId}`);
+    }
+    for (const w of whispers) {
+      if (w.playerId !== viewer && w.to!.playerId !== viewer && json.includes(JSON.stringify(w.text).slice(1, -1))) {
+        throw new Error(`whisper text "${w.text}" leaked to ${o.connId} in ${m.type}`);
+      }
+    }
     if (m.type === 'hand' || m.type === 'hands') continue; // checked against stored records by the tests
-    if (JSON.stringify(m).includes('"token"')) throw new Error('a token was sent');
+    if (json.includes('"token"')) throw new Error('a token was sent');
     const hidden = hiddenCardsFor(s, viewer);
-    for (const c of cardsInJson(JSON.stringify(m))) {
+    for (const c of cardsInJson(json)) {
       if (hidden.has(c)) throw new Error(`card ${c} leaked to ${o.connId} in ${m.type}`);
     }
   }
