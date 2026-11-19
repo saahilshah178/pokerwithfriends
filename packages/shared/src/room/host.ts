@@ -6,7 +6,7 @@ import { applySettingsPatch, SETTINGS_LIMITS } from '../settings';
 import { MAX_BLIND_LEVEL, MAX_STACK } from './constants';
 import { blindsText, cleanName, describeSettingsChanges, fmtChips } from './format';
 import { endGame, resetBlindProgress } from './flow';
-import { applyStack, dropIfGone, grantRebuy, sitPlayer, standPlayer } from './seats';
+import { applyStack, canRebuy, dropIfGone, grantRebuy, rebuyAllowed, sitPlayer, standPlayer } from './seats';
 import {
   emptyBlindProgress,
   findPlayer,
@@ -132,7 +132,7 @@ export function handleHostCommand(c: Ctx, connId: string, p: PlayerRec, m: Msg):
       s.rebuyRequests = s.rebuyRequests.filter((id) => id !== m.playerId);
       c.touch();
       const t = findPlayer(s, m.playerId);
-      if (!t || t.stack > 0 || inLiveHand(s, t.id) || s.phase === 'ended') return notAllowed('That player cannot rebuy now');
+      if (!t || !canRebuy(s, t)) return notAllowed('That player cannot rebuy now');
       c.log('host', `The host approved ${t.name}'s rebuy`);
       grantRebuy(c, t);
       return;
@@ -271,10 +271,14 @@ function updateSettings(c: Ctx, connId: string, m: Msg): void {
   if (changes.length === 0) return;
   s.settings = next;
   s.seatRequests = s.seatRequests.filter((r) => r.seat < next.maxSeats);
+  s.rebuyRequests = s.rebuyRequests.filter((id) => {
+    const q = findPlayer(s, id);
+    return !!q && rebuyAllowed(s, q);
+  });
 
-  // Before the first hand, the host can still set up the table for everyone already seated.
+  // Before the first hand, the host can still set up the table for everyone who has sat down.
   if (s.phase === 'lobby' && s.handCount === 0 && s.hand === null) {
-    for (const q of seatedPlayers(s)) {
+    for (const q of s.players.filter((x) => x.boughtIn)) {
       if (next.startingStack !== before.startingStack) {
         q.stack = next.startingStack;
         q.buyIn = next.startingStack;
