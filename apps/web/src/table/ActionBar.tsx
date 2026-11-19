@@ -224,7 +224,9 @@ function IdleStatus({ view, compact, text: fixed }: { view: RoomView; compact: b
   else if (me?.status === 'busted' || (me && me.stack === 0 && !hs))
     text =
       view.settings.rebuy === 'host'
-        ? "You're out of chips. The host can restock you."
+        ? view.you.isHost
+          ? "You're out of chips. Use Restock at your seat to play on."
+          : "You're out of chips. The host can restock you."
         : me.place
           ? `You are out of the game · finished #${me.place}`
           : 'You are out of the game';

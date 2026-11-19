@@ -2,7 +2,7 @@ import type { RoomView } from '@pwf/shared';
 import clsx from 'clsx';
 import { Check, Copy, Pause, Play, RotateCcw, Trophy, Users } from 'lucide-react';
 import { motion } from 'motion/react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { roomLink } from '../lib/config';
 import { formatChips, formatSigned } from '../lib/format';
@@ -41,16 +41,32 @@ export function CopyLinkButton({ code, compact, className }: { code: string; com
   );
 }
 
+/** How long a finished hand's result stays uncovered before the waiting message appears. */
+const RESULT_READ_MS = 6000;
+
 /** Messages over the felt: lobby, paused, waiting for players, game over. */
 export function Overlays({ view, layout }: { view: RoomView; layout: TableLayout }) {
   const status = tableStatus(view);
+
+  // A hand that has just finished stays on the felt. Let people read the result
+  // before the "waiting" message covers the board.
+  const finishedHand = view.hand !== null && view.hand.stage === 'complete' ? view.hand.n : null;
+  const holdBack = status === 'waiting' && finishedHand !== null;
+  const [resultSeen, setResultSeen] = useState(false);
+  useEffect(() => {
+    setResultSeen(false);
+    if (!holdBack) return;
+    const id = window.setTimeout(() => setResultSeen(true), RESULT_READ_MS);
+    return () => window.clearTimeout(id);
+  }, [holdBack, finishedHand]);
+
   if (status === 'ended') return <GameOver view={view} />;
 
   const handInProgress = view.hand !== null && view.hand.stage !== 'complete';
   let card: ReactNode = null;
   if (status === 'lobby') card = <Lobby view={view} compact={layout.compact} />;
   else if (status === 'paused' && !handInProgress) card = <Paused view={view} compact={layout.compact} />;
-  else if (status === 'waiting') card = <Waiting view={view} compact={layout.compact} />;
+  else if (status === 'waiting' && (!holdBack || resultSeen)) card = <Waiting view={view} compact={layout.compact} />;
   if (!card) return null;
 
   const width = Math.min(layout.compact ? 230 : 340, Math.max(layout.centerW, 190));
@@ -63,7 +79,7 @@ export function Overlays({ view, layout }: { view: RoomView; layout: TableLayout
         initial={{ opacity: 0, scale: 0.96 }}
         animate={{ opacity: 1, scale: 1 }}
         className={clsx(
-          'pointer-events-auto w-full rounded-2xl border border-white/10 bg-black/55 text-center shadow-pop backdrop-blur-sm',
+          'pointer-events-auto w-full rounded-2xl border border-white/10 bg-black/80 text-center shadow-pop backdrop-blur-md',
           layout.compact ? 'px-3 py-3' : 'px-5 py-4',
         )}
       >
@@ -133,9 +149,28 @@ function Paused({ view, compact }: { view: RoomView; compact: boolean }) {
 }
 
 function Waiting({ view, compact }: { view: RoomView; compact: boolean }) {
+  const title = clsx('font-semibold text-white', compact ? 'text-sm' : 'text-base');
+  // Out of chips with restocks on: the game is waiting on the host, not on new players.
+  const busted = view.settings.rebuy === 'host' ? view.players.filter((p) => p.seat !== null && p.stack === 0) : [];
+  if (busted.length > 0) {
+    const names = listNames(busted.map((p) => (p.id === view.you.playerId ? 'You' : p.name)));
+    const onlyMe = busted.length === 1 && busted[0]!.id === view.you.playerId;
+    const verb = busted.length === 1 && !onlyMe ? 'is' : 'are';
+    return (
+      <div className="flex flex-col items-center gap-1.5">
+        <div className={title}>{view.you.isHost ? 'Restock to keep playing' : 'Waiting for the host'}</div>
+        <div className="text-xs text-white/60">
+          {names} {verb} out of chips.{' '}
+          {view.you.isHost
+            ? `Use the Restock button at ${onlyMe ? 'your' : 'their'} seat, or invite another player.`
+            : `The host can restock ${onlyMe ? 'you' : 'them'}.`}
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="flex flex-col items-center gap-1.5">
-      <div className={clsx('font-semibold text-white', compact ? 'text-sm' : 'text-base')}>Waiting for players</div>
+      <div className={title}>Waiting for players</div>
       <div className="text-xs text-white/60">
         The next hand starts when two players can play.
         {view.you.isHost && ' Invite a friend or add a bot to an empty seat.'}
@@ -143,6 +178,11 @@ function Waiting({ view, compact }: { view: RoomView; compact: boolean }) {
       {view.you.isHost && <CopyLinkButton code={view.code} compact className="mt-1 w-full" />}
     </div>
   );
+}
+
+function listNames(names: string[]): string {
+  if (names.length <= 1) return names[0] ?? '';
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
 
 function GameOver({ view }: { view: RoomView }) {
