@@ -269,11 +269,32 @@ function OccupiedSeat({
   const desc =
     hs?.handDesc && bothVisible && !folded && revealing ? (wonWith.length > 0 ? wonWith.join(' · ') : hs.handDesc) : null;
   const equity = hs?.equity != null && !complete && !folded ? Math.round(hs.equity * 100) : null;
-  // Your action bubble goes beside your plate, or above it like everyone else's when a neighbour is too close.
-  const bubbleBeside = box.hero && (room?.right ?? Infinity) >= (compact ? 80 : 110);
-  // Beside your own plate; skipped when a neighbouring seat leaves no room for it.
-  const heroDesc =
-    box.hero && showHandStrength && hs?.handDesc && !revealing && !folded && (room?.left ?? Infinity) >= 64 ? hs.handDesc : null;
+  // Your action bubble goes beside your plate (right, else left), or above it like everyone else's when neither side has room.
+  const roomL = room?.left ?? Infinity;
+  const roomR = room?.right ?? Infinity;
+  const bubbleNeed = compact ? 80 : 110;
+  const bubbleSide: 'left' | 'right' | null = !box.hero ? null : roomR >= bubbleNeed ? 'right' : roomL >= bubbleNeed ? 'left' : null;
+  // Your hand strength goes on the other side of the plate, or stacked under the bubble when only one side has room.
+  const other = bubbleSide === 'right' ? 'left' : 'right';
+  const descSide: 'left' | 'right' | null = bubbleSide
+    ? (other === 'left' ? roomL : roomR) >= 64
+      ? other
+      : bubbleSide
+    : roomL >= 64
+      ? 'left'
+      : roomR >= 64
+        ? 'right'
+        : null;
+  // Your seat on a phone's long side has its bet under the plate, right beside the board.
+  const underPlate = box.hero && Math.abs(box.nx) > 0.7 && anchor.dy > box.h / 2;
+  const stacked = bubbleSide !== null && descSide === bubbleSide && bubble !== null;
+  const heroDesc = box.hero && showHandStrength && hs?.handDesc && !revealing && !folded && descSide ? hs.handDesc : null;
+  // Beside the plate: the whole plate height, or one half of it each when stacked.
+  const besideStyle = (side: 'left' | 'right', half: 'top' | 'bottom' | null): CSSProperties => ({
+    ...(side === 'right' ? { left: box.w + 8 } : { right: box.w + 8 }),
+    bottom: half === 'top' ? m.plateH / 2 : 0,
+    height: half ? m.plateH / 2 : m.plateH,
+  });
 
   const animateDeal = animations && hand !== null && dealHand === hand.n;
   const nameSize = compact ? 'text-[11px]' : box.hero ? 'text-[13px]' : 'text-xs';
@@ -324,8 +345,23 @@ function OccupiedSeat({
             initial={animations ? { opacity: 0, scale: 0.7 } : false}
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0 }}
-            className="pointer-events-none absolute z-30 flex flex-col items-center gap-0.5"
-            style={{ left: box.w / 2 + anchor.dx, top: box.h / 2 + anchor.dy, x: '-50%', y: '-50%' }}
+            className={clsx(
+              'pointer-events-none absolute z-30 flex flex-col gap-0.5',
+              underPlate ? (box.nx > 0 ? 'items-start' : 'items-end') : 'items-center',
+            )}
+            // Your own result grows away from your seat, so it never covers your cards. On a phone's side seat
+            // it goes under your plate, within the seat's width, to keep clear of the board.
+            style={
+              underPlate
+                ? { top: box.h + (compact ? 10 : 14), ...(box.nx > 0 ? { left: 0 } : { right: 0 }), width: box.w }
+                : {
+                    left: box.w / 2 + anchor.dx - (box.hero ? box.nx * 10 : 0),
+                    // (Not pulled in under a top seat, where the "You" tag hangs below the plate.)
+                    top: box.h / 2 + anchor.dy - (box.hero && box.ny < 0.5 ? box.ny * 10 : 0),
+                    x: box.hero && Math.abs(box.nx) > 0.7 ? (box.nx > 0 ? '0%' : '-100%') : '-50%',
+                    y: box.hero && Math.abs(box.nx) <= 0.7 ? (box.ny < 0 ? '-100%' : '0%') : '-50%',
+                  }
+            }
           >
             {won > 0 && (
               <div className={clsx('pwf-bubble chips bg-gold text-black', compact ? 'px-2 py-0.5 text-xs' : 'px-2.5 py-0.5 text-sm')}>
@@ -345,10 +381,12 @@ function OccupiedSeat({
             {desc && (
               <div
                 className={clsx(
-                  'pwf-bubble max-w-[200px] truncate',
+                  'pwf-bubble max-w-[200px]',
+                  underPlate ? 'text-center leading-tight' : 'truncate',
                   compact ? 'max-w-[150px] px-1.5 py-0.5 text-[10px]' : 'px-2.5 py-0.5 text-[11px]',
                   won > 0 ? 'border border-gold/60 bg-black/80 text-gold' : 'border border-white/10 bg-black/75 text-ink',
                 )}
+                style={underPlate ? { whiteSpace: 'normal', borderRadius: 10 } : undefined}
               >
                 {desc}
               </div>
@@ -357,13 +395,20 @@ function OccupiedSeat({
         )}
       </AnimatePresence>
       {heroDesc && (
-        <div className="pointer-events-none absolute z-20 flex items-center justify-end" style={{ right: box.w + 8, bottom: 0, height: m.plateH }}>
+        <div
+          className={clsx(
+            'pointer-events-none absolute z-20 flex',
+            stacked ? 'items-start pt-px' : 'items-center',
+            descSide === 'left' ? 'justify-end' : 'justify-start',
+          )}
+          style={besideStyle(descSide!, stacked ? 'bottom' : null)}
+        >
           <div
             className={clsx(
               'pwf-bubble truncate border border-white/10 bg-black/65 font-semibold text-ink',
               compact ? 'max-w-[110px] px-2 py-0.5 text-[10px]' : 'max-w-[220px] px-2.5 py-1 text-xs',
             )}
-            style={room ? { maxWidth: Math.min(room.left, compact ? 110 : 220) } : undefined}
+            style={room ? { maxWidth: Math.min(descSide === 'left' ? room.left : room.right, compact ? 110 : 220) } : undefined}
             title={heroDesc}
           >
             {heroDesc}
@@ -378,7 +423,13 @@ function OccupiedSeat({
         data-acting={acting}
         data-urgent={acting && urgent}
         data-winner={won > 0}
+        data-hero={box.hero}
       >
+        {box.hero && (
+          <span className={clsx('pwf-you-tag', compact ? 'text-[8px]' : 'text-[9px]')} aria-hidden="true">
+            You
+          </span>
+        )}
         <Avatar
           playerId={player.id}
           name={player.name}
@@ -437,8 +488,12 @@ function OccupiedSeat({
 
       {/* Action bubble or away marker: just above the plate (beside it for your own seat) */}
       <div
-        className={clsx('pointer-events-none absolute z-20 flex', bubbleBeside ? 'items-center' : 'inset-x-0 justify-center')}
-        style={bubbleBeside ? { left: box.w + 8, bottom: 0, height: m.plateH } : { bottom: m.plateH + 2 }}
+        className={clsx(
+          'pointer-events-none absolute z-20 flex',
+          !bubbleSide ? 'inset-x-0 justify-center' : stacked ? 'items-end pb-px' : 'items-center',
+          bubbleSide === 'left' && 'justify-end',
+        )}
+        style={bubbleSide ? besideStyle(bubbleSide, stacked ? 'top' : null) : { bottom: m.plateH + 2 }}
       >
         <AnimatePresence mode="popLayout">
           {bubble ? (
@@ -479,7 +534,8 @@ function OccupiedSeat({
             exit={{ opacity: 0, scale: 0.6, y: -10 }}
             transition={{ type: 'spring', stiffness: 420, damping: 20 }}
             className="pointer-events-none absolute left-1/2 z-40 -translate-x-1/2 drop-shadow-[0_4px_10px_rgb(0_0_0/0.6)]"
-            style={{ top: compact ? -4 : -10, fontSize: compact ? 30 : 40, lineHeight: 1 }}
+            // Above the seat, but never above the top of the table area.
+            style={{ top: Math.max(compact ? -4 : -10, 2 - (box.y - box.h / 2)), fontSize: compact ? 30 : 40, lineHeight: 1 }}
           >
             {emote.emoji}
           </motion.div>

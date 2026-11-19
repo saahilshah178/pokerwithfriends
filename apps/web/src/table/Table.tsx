@@ -8,7 +8,7 @@ import { boardBlockHeight, Center } from './Board';
 import { useFx } from './fx';
 import { useElementSize } from './hooks';
 import type { SeatBox, TableLayout } from './layout';
-import { computeLayout } from './layout';
+import { CARD_WIDTH, cardHeight, computeLayout } from './layout';
 import { Overlays } from './Overlays';
 import { ChipStack, DealerButton } from './pieces';
 import { Seat } from './Seat';
@@ -18,11 +18,11 @@ import './table.css';
 export function Table({ view }: { view: RoomView }) {
   const ref = useRef<HTMLDivElement>(null);
   const { width, height } = useElementSize(ref);
-  const bottomSeat = view.you.seat ?? 0;
-  const heroSeated = view.you.seat !== null;
+  // Seat positions are fixed for everyone; your seat only changes which box gets the large cards.
+  const heroSeat = view.you.seat;
   const layout = useMemo(
-    () => (width > 0 && height > 0 ? computeLayout(width, height, view.settings.maxSeats, bottomSeat, heroSeated) : null),
-    [width, height, view.settings.maxSeats, bottomSeat, heroSeated],
+    () => (width > 0 && height > 0 ? computeLayout(width, height, view.settings.maxSeats, heroSeat) : null),
+    [width, height, view.settings.maxSeats, heroSeat],
   );
 
   return (
@@ -101,23 +101,37 @@ function TableContents({ view, layout }: { view: RoomView; layout: TableLayout }
 }
 
 /**
- * Free width beside the hero's name plate, up to the nearest seat level with
- * it, for the hand-strength tag (left) and the action bubble (right).
+ * Free width beside the hero's name plate, up to the nearest thing level with
+ * it (another seat, a bet or dealer button, the board, the container edge),
+ * for the hand-strength tag and the action bubble.
  */
 function heroRoom(layout: TableLayout, hero: SeatBox): { left: number; right: number } {
-  const plateTop = hero.y + hero.h / 2 - (layout.hero.plateH);
+  const plateTop = hero.y + hero.h / 2 - layout.hero.plateH;
   const plateBottom = hero.y + hero.h / 2;
-  let left = hero.x - hero.w / 2;
-  let right = layout.width - (hero.x + hero.w / 2);
-  for (const other of layout.seats) {
-    if (other === hero) continue;
-    const top = other.y - other.h / 2;
-    const bottom = other.y + other.h / 2;
-    if (bottom <= plateTop || top >= plateBottom) continue;
-    if (other.x < hero.x) left = Math.min(left, hero.x - hero.w / 2 - (other.x + other.w / 2));
-    else right = Math.min(right, other.x - other.w / 2 - (hero.x + hero.w / 2));
+  const plateL = hero.x - hero.w / 2;
+  const plateR = hero.x + hero.w / 2;
+  let left = plateL;
+  let right = layout.width - plateR;
+  const block = (l: number, t: number, r: number, b: number) => {
+    if (b <= plateTop || t >= plateBottom) return;
+    if (r <= plateL) left = Math.min(left, plateL - r);
+    else if (l >= plateR) right = Math.min(right, l - plateR);
+  };
+  const bw = layout.compact ? 52 : 76;
+  const bh = layout.compact ? 18 : 24;
+  for (const o of layout.seats) {
+    // Bets and the dealer button, yours included: they sit beside the plate on a side seat.
+    block(o.betX - bw / 2, o.betY - bh / 2, o.betX + bw / 2, o.betY + bh / 2);
+    block(o.buttonX - bh / 2, o.buttonY - bh / 2, o.buttonX + bh / 2, o.buttonY + bh / 2);
+    if (o === hero) continue;
+    block(o.x - o.w / 2, o.y - o.h / 2, o.x + o.w / 2, o.y + o.h / 2);
   }
-  return { left: Math.max(0, left - 12), right: Math.max(0, right - 12) };
+  // The board and pot.
+  const cw = CARD_WIDTH[layout.boardCard];
+  const ch = cardHeight(layout.boardCard);
+  const boardW = cw * 5 + 20;
+  block(layout.cx - boardW / 2, layout.boardY - ch / 2 - (layout.compact ? 30 : 44), layout.cx + boardW / 2, layout.boardY + ch / 2 + 30);
+  return { left: Math.max(0, left - 10), right: Math.max(0, right - 10) };
 }
 
 function Bet({

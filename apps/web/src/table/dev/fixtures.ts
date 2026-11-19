@@ -849,6 +849,153 @@ const tenSpectator: Fixture = {
   },
 };
 
+// ───────── Your seat anywhere around the table ─────────
+
+const NAMES = ['Maya', 'Jo', 'Priya', 'Alex', 'Sam', 'Noor', 'Tomasz', 'Lena', 'Kofi', 'Ines'];
+
+/** Which seat counts as bottom / lower side / upper side / top for each table size. */
+const HERO_SEATS: Record<number, Partial<Record<'bottom' | 'low' | 'high' | 'top', number>>> = {
+  2: { bottom: 0, top: 1 },
+  6: { bottom: 0, low: 1, high: 2, top: 3 },
+  9: { bottom: 0, low: 2, high: 3, top: 4 },
+  10: { bottom: 0, low: 2, high: 3, top: 5 },
+};
+
+type HeroState = 'turn' | 'win' | 'bust';
+
+/**
+ * A full table with you in `mySeat`: your turn on the flop, a showdown you
+ * win, or busted while hosting (the Restock pill on your own seat).
+ */
+function heroAt(seats: number, pos: 'bottom' | 'low' | 'high' | 'top', state: HeroState): Fixture {
+  const mySeat = HERO_SEATS[seats]![pos]!;
+  return {
+    id: `hero-${seats}-${pos}-${state}`,
+    label: `${seats} seats, you at ${pos} (seat ${mySeat + 1}): ${state === 'turn' ? 'your turn' : state === 'win' ? 'you win' : 'busted, restock'}`,
+    group: 'Your seat',
+    build: () => {
+      let k = 0;
+      // Busted: the seat after yours is empty, so the host's "+ Bot" pill shows beside you.
+      const emptySeat = state === 'bust' && seats > 2 ? (mySeat + 1) % seats : -1;
+      const players = Array.from({ length: seats }, (_, s) => {
+        if (s === mySeat) return state === 'bust' ? riley(s, 0, { status: 'busted' as const }) : riley(s);
+        const name = NAMES[k++]!;
+        if (s === (mySeat + 2) % seats && seats > 2) return bot(`p${s}`, `Bot ${name}`, s, 1800 + s * 37, 'hard');
+        return player(`p${s}`, name, s, 1500 + s * 113);
+      }).filter((p) => p.seat !== emptySeat);
+      const others = players.filter((p) => p.id !== ME);
+      const button = (mySeat + seats - 1) % seats;
+      const sb = seats === 2 ? button : (button + 1) % seats;
+      const bb = (sb + 1) % seats;
+      if (state === 'bust') {
+        const live = others.slice(0, Math.min(3, others.length));
+        return room({
+          settings: { maxSeats: seats, rebuy: 'host', rebuyAmount: 2000 },
+          hostId: ME,
+          players,
+          you: you({ seat: mySeat, isHost: true }),
+          hand: hand({
+            n: 23,
+            street: 'flop',
+            boards: [cards('5h 5c Td')],
+            buttonSeat: button,
+            sbSeat: sb,
+            bbSeat: bb,
+            seats: live.map((p, i) =>
+              seatView(p.seat!, p.id, i === 0 ? { committed: 60, bet: 80, lastAction: { type: 'bet', amount: 80, allIn: false } } : { committed: 60 }),
+            ),
+            pots: [{ amount: 60 * live.length, eligible: live.map((p) => p.seat!) }],
+            totalPot: 60 * live.length + 80,
+            toAct: live[1]?.seat ?? null,
+            seq: 12,
+            actionDeadline: inSec(25),
+            actionTotalMs: 30_000,
+            currentBet: 80,
+          }),
+        });
+      }
+      if (state === 'win') {
+        const villain = others[0]!;
+        const folder = others[1];
+        return room({
+          settings: { maxSeats: seats, autoMuck: false },
+          players,
+          you: you({ seat: mySeat }),
+          nextHandAt: inSec(4),
+          hand: hand({
+            n: 30,
+            stage: 'complete',
+            street: 'river',
+            boards: [cards('Ah Kd 9s 4c 2h')],
+            buttonSeat: button,
+            sbSeat: sb,
+            bbSeat: bb,
+            seats: [
+              seatView(mySeat, ME, { committed: 640, cards: hole('As Ad'), handDesc: 'Three of a Kind, Aces', won: 1300 }),
+              seatView(villain.seat!, villain.id, { committed: 640, cards: hole('Kc Kh'), handDesc: 'Three of a Kind, Kings' }),
+              ...(folder ? [seatView(folder.seat!, folder.id, { committed: 20, folded: true, cards: null })] : []),
+            ].sort((a, b) => a.seat - b.seat),
+            pots: [{ amount: 1300, eligible: [mySeat, villain.seat!] }],
+            totalPot: 1300,
+            seq: 90,
+            results: [
+              {
+                potIndex: 0,
+                board: 0,
+                amount: 1300,
+                winners: [{ seat: mySeat, amount: 1300 }],
+                handDesc: 'Three of a Kind, Aces',
+                winningCards: cards('As Ad Ah Kd 9s'),
+              },
+            ],
+          }),
+        });
+      }
+      // Your turn on the flop, facing a bet, with a caller and a folder.
+      const inHand = players;
+      const bettor = others[0]!;
+      const caller = others[1];
+      return room({
+        settings: { maxSeats: seats },
+        players,
+        you: you({ seat: mySeat, legal: { canCheck: false, callAmount: 120, canRaise: true, minRaiseTo: 240, maxRaiseTo: 2140 } }),
+        hand: hand({
+          n: 31,
+          street: 'flop',
+          boards: [cards('Qh 8d 3c')],
+          buttonSeat: button,
+          sbSeat: sb,
+          bbSeat: bb,
+          seats: inHand
+            .map((p) => {
+              const s = p.seat!;
+              if (p.id === ME) return seatView(s, ME, { committed: 40, cards: hole('Qs Jd'), handDesc: 'Pair of Queens' });
+              if (p.id === bettor.id) return seatView(s, p.id, { committed: 160, bet: 120, lastAction: { type: 'bet', amount: 120, allIn: false } });
+              if (caller && p.id === caller.id) return seatView(s, p.id, { committed: 160, bet: 120, lastAction: { type: 'call', amount: 120, allIn: false } });
+              return seatView(s, p.id, { committed: 40, folded: true, cards: null, lastAction: { type: 'fold', amount: 0, allIn: false } });
+            }),
+          pots: [{ amount: 40 * seats, eligible: [mySeat, bettor.seat!] }],
+          totalPot: 40 * seats + 240,
+          toAct: mySeat,
+          seq: 40,
+          actionDeadline: inSec(22),
+          actionTotalMs: 30_000,
+          currentBet: 120,
+          minRaiseTo: 240,
+        }),
+      });
+    },
+  };
+}
+
+const heroFixtures: Fixture[] = [];
+for (const seats of [2, 6, 9, 10]) {
+  for (const pos of ['bottom', 'low', 'high', 'top'] as const) {
+    if (HERO_SEATS[seats]![pos] === undefined) continue;
+    for (const state of ['turn', 'win', 'bust'] as const) heroFixtures.push(heroAt(seats, pos, state));
+  }
+}
+
 export const FIXTURES: Fixture[] = [
   lobbyHost,
   lobbyHostAlone,
@@ -886,4 +1033,5 @@ export const FIXTURES: Fixture[] = [
   bigTable(6, false),
   bigTable(10, false),
   tenSpectator,
+  ...heroFixtures,
 ];
