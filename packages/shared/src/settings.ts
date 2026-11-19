@@ -14,9 +14,8 @@ export const DEFAULT_SETTINGS: RoomSettings = {
   awayAfterTimeouts: 2,
   nextHandDelaySec: 4,
   seatApproval: false,
-  rebuy: 'auto',
+  rebuy: 'host',
   rebuyAmount: 2000,
-  maxRebuys: 0,
   runItTwice: 'off',
   rabbitHunt: true,
   sevenDeuceBounty: 0,
@@ -24,6 +23,8 @@ export const DEFAULT_SETTINGS: RoomSettings = {
   allowShowCards: true,
   showEquity: true,
   dealAwayPlayers: false,
+  stats: true,
+  handHistory: true,
   chat: 'everyone',
   chipValue: 0,
   currency: '$',
@@ -46,7 +47,6 @@ export const SETTINGS_LIMITS = {
   awayAfterTimeouts: { min: 0, max: 10 },
   nextHandDelaySec: { min: 1, max: 30 },
   rebuyAmount: { min: 1, max: 100_000_000 },
-  maxRebuys: { min: 0, max: 100 },
   sevenDeuceBounty: { min: 0, max: 10_000_000 },
   chipValue: { min: 0, max: 1_000_000 },
 } as const;
@@ -137,9 +137,8 @@ export function applySettingsPatch(base: RoomSettings, patch: unknown): RoomSett
   }
 
   if (has('seatApproval')) next.seatApproval = bool(p.seatApproval, base.seatApproval);
-  if (has('rebuy')) next.rebuy = oneOf(p.rebuy, ['off', 'approval', 'auto'] as const, base.rebuy);
+  if (has('rebuy')) next.rebuy = oneOf(p.rebuy, ['off', 'host'] as const, base.rebuy);
   if (has('rebuyAmount')) next.rebuyAmount = int(p.rebuyAmount, L.rebuyAmount.min, L.rebuyAmount.max, base.rebuyAmount);
-  if (has('maxRebuys')) next.maxRebuys = int(p.maxRebuys, L.maxRebuys.min, L.maxRebuys.max, base.maxRebuys);
 
   if (has('runItTwice')) next.runItTwice = oneOf(p.runItTwice, ['off', 'ask', 'always'] as const, base.runItTwice);
   if (has('rabbitHunt')) next.rabbitHunt = bool(p.rabbitHunt, base.rabbitHunt);
@@ -150,6 +149,8 @@ export function applySettingsPatch(base: RoomSettings, patch: unknown): RoomSett
   if (has('allowShowCards')) next.allowShowCards = bool(p.allowShowCards, base.allowShowCards);
   if (has('showEquity')) next.showEquity = bool(p.showEquity, base.showEquity);
   if (has('dealAwayPlayers')) next.dealAwayPlayers = bool(p.dealAwayPlayers, base.dealAwayPlayers);
+  if (has('stats')) next.stats = bool(p.stats, base.stats);
+  if (has('handHistory')) next.handHistory = bool(p.handHistory, base.handHistory);
 
   if (has('chat')) next.chat = oneOf(p.chat, ['everyone', 'seated', 'off'] as const, base.chat);
   if (has('chipValue')) next.chipValue = float(p.chipValue, L.chipValue.min, L.chipValue.max, base.chipValue);

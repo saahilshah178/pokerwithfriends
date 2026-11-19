@@ -55,7 +55,7 @@ describe('settings patch', () => {
     expect(s.startingStack).toBe(DEFAULT_SETTINGS.startingStack);
     expect(s.smallBlind).toBe(100);
     expect(s.turnTimeSec).toBe(5);
-    expect(s.rebuy).toBe('auto');
+    expect(s.rebuy).toBe('host');
     expect('bogus' in s).toBe(false);
   });
 

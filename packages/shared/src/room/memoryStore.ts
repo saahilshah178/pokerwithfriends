@@ -1,10 +1,8 @@
-import type { LogEntry } from '../protocol';
 import type { RoomStore } from './types';
 
 /** In-memory RoomStore for tests and local tools. */
 export class MemoryRoomStore implements RoomStore {
   private hands = new Map<number, string>();
-  private log: LogEntry[] = [];
 
   putHand(n: number, json: string): void {
     this.hands.set(n, json);
@@ -22,16 +20,7 @@ export class MemoryRoomStore implements RoomStore {
       .map((n) => this.hands.get(n)!);
   }
 
-  appendLog(entries: LogEntry[]): void {
-    this.log.push(...entries);
-  }
-
-  readLog(): LogEntry[] {
-    return [...this.log];
-  }
-
   clear(): void {
     this.hands.clear();
-    this.log = [];
   }
 }

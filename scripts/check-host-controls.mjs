@@ -33,7 +33,7 @@ class Client {
       const socket = new WebSocket(`${SERVER.replace(/^http/, 'ws')}/api/rooms/${this.code}/ws`);
       this.socket = socket;
       const timer = setTimeout(() => reject(new Error(`${this.name}: no welcome`)), 10_000);
-      socket.onopen = () => socket.send(JSON.stringify({ type: 'hello', protocol: 1, token: this.token, name: this.name }));
+      socket.onopen = () => socket.send(JSON.stringify({ type: "hello", protocol: 2, token: this.token, name: this.name }));
       socket.onmessage = (event) => {
         const message = JSON.parse(event.data);
         if (message.type === 'welcome') {

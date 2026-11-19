@@ -1,4 +1,4 @@
-import type { LogEntry, RoomInfoResponse, ServerMessage } from '../protocol';
+import type { RoomInfoResponse, ServerMessage } from '../protocol';
 
 /** Uniform integer in [0, maxExclusive). Cryptographically strong on the server, seeded in tests. */
 export type RandomInt = (maxExclusive: number) => number;
@@ -13,9 +13,7 @@ export interface RoomStore {
   getHand(n: number): string | null;
   /** Newest first: hands numbered below `before`, or the latest ones when `before` is null. */
   listHands(before: number | null, limit: number): string[];
-  appendLog(entries: LogEntry[]): void;
-  readLog(): LogEntry[];
-  /** Forget every hand and log entry (a new game is starting). */
+  /** Forget every hand (a new game is starting). */
   clear(): void;
 }
 

@@ -55,7 +55,7 @@ class Client {
       const socket = new WebSocket(url);
       this.socket = socket;
       const timer = setTimeout(() => reject(new Error(`${this.name}: no welcome within 10s`)), 10_000);
-      socket.onopen = () => socket.send(JSON.stringify({ type: 'hello', protocol: 1, token: this.token, name: this.name }));
+      socket.onopen = () => socket.send(JSON.stringify({ type: "hello", protocol: 2, token: this.token, name: this.name }));
       socket.onmessage = (event) => {
         if (event.data === 'pong') return;
         const message = JSON.parse(event.data);

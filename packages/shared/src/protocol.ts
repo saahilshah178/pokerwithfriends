@@ -12,7 +12,7 @@
  */
 import type { Card } from './cards';
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 // ───────────────────────────── Settings ─────────────────────────────
 
@@ -68,12 +68,14 @@ export interface RoomSettings {
 
   /** If true the host must approve each seat request. */
   seatApproval: boolean;
-  /** What a busted player can do. With 'off' the game is an elimination game. */
-  rebuy: 'off' | 'approval' | 'auto';
-  /** Chips granted per rebuy. */
+  /**
+   * 'host': a busted player stays in their seat with no chips until the host
+   * restocks them (players can never rebuy by themselves). 'off': nobody is
+   * restocked, which makes it an elimination game.
+   */
+  rebuy: 'off' | 'host';
+  /** Chips a restock gives. */
   rebuyAmount: number;
-  /** Rebuys allowed per player. 0 = unlimited. */
-  maxRebuys: number;
 
   /** 'ask': the all-in players vote and all must agree. */
   runItTwice: 'off' | 'ask' | 'always';
@@ -89,6 +91,11 @@ export interface RoomSettings {
   showEquity: boolean;
   /** Tournament style: away players are still dealt in, post blinds and auto-fold. */
   dealAwayPlayers: boolean;
+
+  /** Track per-player statistics and show the Stats tab. */
+  stats: boolean;
+  /** Keep hand history and offer replays in the Hands tab. */
+  handHistory: boolean;
 
   chat: 'everyone' | 'seated' | 'off';
   /** Real-money value of one chip, used only by the settle-up screen. 0 = play money. */
@@ -130,7 +137,7 @@ export interface PlayerView {
   botLevel: BotLevel | null;
   /** Time chips left for this game. */
   timeChips: number;
-  /** Rebuys taken this game. */
+  /** Times the host has restocked this player this game. */
   rebuys: number;
   /** Finishing place once eliminated in a no-rebuy game (1 = winner). */
   place: number | null;
@@ -276,10 +283,7 @@ export interface YouView {
   shownCards: [boolean, boolean];
   /** You may trigger a rabbit hunt right now. */
   canRabbit: boolean;
-  /** You are busted and may rebuy (or ask the host to). */
-  canRebuy: boolean;
   seatRequested: boolean;
-  rebuyRequested: boolean;
 }
 
 export interface BlindsView {
@@ -363,8 +367,6 @@ export interface RoomView {
   /** Seat index → player id, length = settings.maxSeats. */
   seats: (string | null)[];
   seatRequests: SeatRequestView[];
-  /** Player ids waiting for the host to approve a rebuy. */
-  rebuyRequests: string[];
   blinds: BlindsView;
   /** Current hand, or the one that just finished. null before the first deal. */
   hand: HandView | null;
@@ -373,13 +375,13 @@ export interface RoomView {
   /** When the next hand will be dealt, if one is scheduled. */
   nextHandAt: number | null;
   ledger: LedgerRow[];
-  /** Keyed by player id. */
+  /** Keyed by player id. Empty when `settings.stats` is off. */
   stats: Record<string, PlayerStats>;
   /** Set while `phase` is 'ended'. */
   result: GameResult | null;
 }
 
-// ───────────────────────────── Events, chat, log ─────────────────────────────
+// ───────────────────────────── Events and chat ─────────────────────────────
 
 /** Transient things that just happened, in order. Used for sound and animation only. */
 export type GameEvent =
@@ -409,15 +411,6 @@ export interface ChatMessage {
   /** null for system messages. */
   playerId: string | null;
   name: string;
-  text: string;
-}
-
-export interface LogEntry {
-  id: number;
-  t: number;
-  /** Hand number the entry belongs to, or null. */
-  hand: number | null;
-  kind: 'hand' | 'action' | 'street' | 'show' | 'win' | 'blinds' | 'host' | 'system';
   text: string;
 }
 
@@ -491,8 +484,8 @@ export type HostCommand =
   | { cmd: 'newGame' }
   | { cmd: 'approveSeat'; playerId: string }
   | { cmd: 'denySeat'; playerId: string }
-  | { cmd: 'approveRebuy'; playerId: string }
-  | { cmd: 'denyRebuy'; playerId: string }
+  /** Give a busted player `settings.rebuyAmount` chips. Only with `settings.rebuy: 'host'`. */
+  | { cmd: 'restock'; playerId: string }
   /** Remove a player (or bot) from their seat. */
   | { cmd: 'kick'; playerId: string }
   /** Set a player's stack; takes effect between hands. */
@@ -507,16 +500,18 @@ export type HostCommand =
   | { cmd: 'setBlindLevel'; level: number };
 
 export type ClientMessage =
-  /** Must be the first message on every connection. `token` is the device's secret id. */
+  /**
+   * Must be the first message on every connection. `token` is the device's
+   * secret id. `name` is used only the first time a device joins a room: names
+   * cannot be changed afterwards.
+   */
   | { type: 'hello'; protocol: number; token: string; name: string }
-  | { type: 'setName'; name: string }
   /** Take a seat (or ask the host for it when approval is on). */
   | { type: 'sit'; seat: number }
   | { type: 'cancelSit' }
   /** Leave the seat and keep watching. Folds the current hand. */
   | { type: 'stand' }
   | { type: 'away'; away: boolean }
-  | { type: 'rebuy' }
   /**
    * `raise` covers both betting and raising; `amount` is the raise-to total
    * for this round. Raising to `maxRaiseTo` is all-in.
@@ -528,10 +523,9 @@ export type ClientMessage =
   | { type: 'rabbit' }
   | { type: 'chat'; text: string }
   | { type: 'emote'; emoji: string; target?: string }
-  /** Page through hand summaries, newest first. */
+  /** Page through hand summaries, newest first. Refused when `settings.handHistory` is off. */
   | { type: 'getHands'; before?: number; limit?: number }
   | { type: 'getHand'; n: number }
-  | { type: 'getLog' }
   | ({ type: 'host' } & HostCommand);
 
 // ───────────────────────────── Server → client ─────────────────────────────
@@ -549,12 +543,11 @@ export type ErrorCode =
   | 'rate_limited';
 
 export type ServerMessage =
-  | { type: 'welcome'; protocol: number; view: RoomView; chat: ChatMessage[]; log: LogEntry[] }
-  | { type: 'state'; view: RoomView; events: GameEvent[]; log: LogEntry[] }
+  | { type: 'welcome'; protocol: number; view: RoomView; chat: ChatMessage[] }
+  | { type: 'state'; view: RoomView; events: GameEvent[] }
   | { type: 'chat'; message: ChatMessage }
   | { type: 'hands'; hands: HandSummary[]; more: boolean }
   | { type: 'hand'; record: HandRecord }
-  | { type: 'fullLog'; entries: LogEntry[] }
   /** `fatal` errors are followed by the server closing the socket. */
   | { type: 'error'; code: ErrorCode; message: string; fatal: boolean };
 
