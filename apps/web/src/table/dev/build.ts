@@ -101,9 +101,7 @@ export function you(extra: Partial<YouView> = {}): YouView {
     canShow: false,
     shownCards: [false, false],
     canRabbit: false,
-    canRebuy: false,
     seatRequested: false,
-    rebuyRequested: false,
     ...extra,
   };
 }
@@ -121,7 +119,6 @@ export interface RoomOpts {
   hand?: HandView | null;
   blinds?: BlindsView;
   seatRequests?: RoomView['seatRequests'];
-  rebuyRequests?: string[];
   nextHandAt?: number | null;
   stopAfterHand?: boolean;
   result?: RoomView['result'];
@@ -146,7 +143,6 @@ export function room(o: RoomOpts): RoomView {
     players: o.players,
     seats,
     seatRequests: o.seatRequests ?? [],
-    rebuyRequests: o.rebuyRequests ?? [],
     blinds: o.blinds ?? blinds({ sb: h?.sb ?? settings.smallBlind, bb: h?.bb ?? settings.bigBlind }),
     hand: h,
     handCount: o.handCount ?? (h ? h.n - 1 : 0),

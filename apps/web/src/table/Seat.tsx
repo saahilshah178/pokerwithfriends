@@ -254,6 +254,9 @@ function OccupiedSeat({
   const disconnected = !player.connected && !player.isBot;
   const busted = player.status === 'busted' || (player.stack === 0 && !hs);
   const away = player.status === 'away';
+  const liveHand = hand !== null && hand.stage !== 'complete';
+  const canRestock =
+    view.you.isHost && view.settings.rebuy === 'host' && view.phase !== 'ended' && player.stack === 0 && !(liveHand && hs);
 
   // Once cards are on their backs (runout, showdown) the hand and its odds replace the action bubble.
   const revealing = showdownish || hand?.stage === 'runout' || hand?.stage === 'ritVote';
@@ -404,6 +407,27 @@ function OccupiedSeat({
           </div>
         )}
       </div>
+
+      {canRestock && (
+        <div className="absolute inset-x-0 z-30 flex justify-center" style={{ bottom: m.plateH + (compact ? 4 : 8) }}>
+          <button
+            type="button"
+            className={clsx(
+              'flex items-center gap-1 rounded-full bg-gold font-semibold whitespace-nowrap text-black shadow-md hover:brightness-110',
+              compact ? 'h-8 px-3 text-xs' : 'h-9 px-3.5 text-[13px]',
+            )}
+            aria-label={`Restock ${player.name} with ${fmt(view.settings.rebuyAmount)}`}
+            title={`Give ${player.name} ${fmt(view.settings.rebuyAmount)} chips`}
+            onClick={(e) => {
+              e.stopPropagation();
+              tableSendHost({ cmd: 'restock', playerId: player.id });
+            }}
+          >
+            <Plus size={compact ? 12 : 14} strokeWidth={3} />
+            Restock <span className="chips">{fmt(view.settings.rebuyAmount)}</span>
+          </button>
+        </div>
+      )}
 
       {/* Action bubble or away marker: just above the plate (beside it for your own seat) */}
       <div

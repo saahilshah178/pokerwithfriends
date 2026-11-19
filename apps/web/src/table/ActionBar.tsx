@@ -221,7 +221,13 @@ function IdleStatus({ view, compact, text: fixed }: { view: RoomView; compact: b
   if (fixed) text = fixed;
   else if (view.phase === 'lobby') text = 'Waiting for the game to start';
   else if (view.phase === 'ended') text = 'Game over';
-  else if (me?.status === 'busted' || (me && me.stack === 0 && !hs)) text = 'You are out of chips';
+  else if (me?.status === 'busted' || (me && me.stack === 0 && !hs))
+    text =
+      view.settings.rebuy === 'host'
+        ? "You're out of chips. The host can restock you."
+        : me.place
+          ? `You are out of the game · finished #${me.place}`
+          : 'You are out of the game';
   else if (me?.status === 'away') text = "You're sitting out";
   else if (me?.waitingForBigBlind && !(hs && live)) text = "You'll be dealt in when the big blind reaches you";
   else if (hs && live && hs.folded) text = 'You folded';
@@ -230,23 +236,6 @@ function IdleStatus({ view, compact, text: fixed }: { view: RoomView; compact: b
   else if (live) text = "You'll be dealt in next hand";
   else if (view.phase === 'paused') text = 'The game is paused';
   else text = 'Waiting for the next hand';
-  if (view.you.canRebuy && !fixed) {
-    const rebuyLabel = view.settings.rebuy === 'approval' ? 'Request rebuy' : `Rebuy ${formatChips(view.settings.rebuyAmount)}`;
-    return (
-      <div className={clsx('flex items-center gap-3', compact && 'w-full justify-between')}>
-        <span className="text-sm text-muted">{text}</span>
-        {view.you.rebuyRequested ? (
-          <span className="pill min-h-10 border-gold/40 px-3 text-sm text-gold">
-            <Hourglass size={13} /> Rebuy requested
-          </span>
-        ) : (
-          <button type="button" className="pwf-act min-w-36 bg-gold text-black hover:brightness-110" onClick={() => tableSend({ type: 'rebuy' })}>
-            <span className="chips">{rebuyLabel}</span>
-          </button>
-        )}
-      </div>
-    );
-  }
   return <div className={clsx('flex min-h-[52px] items-center text-sm text-muted', compact && 'justify-center')}>{text}</div>;
 }
 
