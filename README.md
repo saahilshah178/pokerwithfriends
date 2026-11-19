@@ -12,20 +12,23 @@ Live at **https://pokerwithfriends.vercel.app**
 - Your seat and chips survive a refresh or a dropped connection.
 - Fold / check / call / raise with a slider, pot-fraction presets, pre-actions and hotkeys (F, C, R, Enter, T).
 - Chat, quick reactions, sounds, four-colour deck, felt and card-back themes, amounts in chips or big blinds.
-- Game log (downloadable), hand history with a step-through replay, ledger with settle-up, and per-player stats (VPIP, PFR, aggression, showdown numbers).
+- Ledger with settle-up, and, when the host turns them on, hand history with a step-through replay and per-player stats (VPIP, PFR, aggression, showdown numbers).
 
 **For the host only** (players cannot change any of this)
 
 - Starting stack, seats (2–10), small blind, big blind, ante (classic or big-blind ante).
 - Blind increases: every N hands, orbits or minutes, growing by a multiplier for ever, or following a custom level list. Jump to any level by hand.
 - Turn timer per decision (or no limit), time chips per player (default 2 for the whole game) and how many seconds each one adds.
-- Seat approval, rebuys (off / host approval / automatic, with amount and limit), tournament-style sit-out.
+- Seat approval, tournament-style sit-out, and restocks: a busted player waits until the host restocks them with one click (or restocks are off and it is an elimination game). Players can never rebuy by themselves.
 - Run it twice, rabbit hunt, 7-2 bounty, auto-muck, showing cards, all-in equity.
 - Pause, pause after this hand, end game with final standings, new game.
-- Per player: remove, set stack, sit out, set time chips, move seat, hand over the host role.
+- Per player: restock, remove, set stack, sit out, set time chips, move seat, hand over the host role.
+- Whether the table keeps player stats and hand history.
 - Bots at three levels to fill seats.
 
-With rebuys off the game is an elimination game: it ends by itself when one player has all the chips and shows the finishing order.
+With restocks off the game is an elimination game: it ends by itself when one player has all the chips and shows the finishing order.
+
+Names are fixed once a player has joined a table.
 
 ## How it is built
 
