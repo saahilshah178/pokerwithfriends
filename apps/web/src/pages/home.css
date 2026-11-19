@@ -1,0 +1,328 @@
+/*
+ * Landing page. The page is the form: no hero, no illustration. Character comes
+ * from type, spacing and the rules set like a tournament clock.
+ */
+
+.home {
+  display: flex;
+  flex-direction: column;
+}
+
+.home-wrap {
+  width: 100%;
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 36px 16px 0;
+}
+
+.home-head {
+  max-width: 36rem;
+}
+.home-title {
+  margin: 0;
+  font-size: 30px;
+  line-height: 1.05;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+  color: var(--color-ink);
+}
+.home-lede {
+  margin: 10px 0 0;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--color-muted);
+}
+
+.home-grid {
+  margin-top: 32px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.home-side {
+  margin-top: 36px;
+  padding-top: 28px;
+  border-top: 1px solid var(--color-line);
+}
+
+.home-h2 {
+  margin: 0 0 14px;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--color-ink);
+}
+
+.home-field {
+  height: 44px;
+  font-size: 16px;
+}
+
+/* ── Rules: a tournament clock line ── */
+
+.home-rules-head {
+  margin: 20px 0 6px;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+.home-link {
+  margin: -8px -6px -8px 0;
+  padding: 8px 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--color-muted);
+  text-decoration: underline;
+  text-decoration-color: var(--color-line);
+  text-underline-offset: 3px;
+  background: none;
+  border: 0;
+}
+.home-link:hover {
+  color: var(--color-ink);
+  text-decoration-color: var(--color-muted);
+}
+
+.home-sheet {
+  border: 1px solid var(--color-line);
+  border-radius: 8px;
+  background: var(--color-surface);
+  overflow: hidden;
+}
+.home-clock {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--color-line);
+}
+.home-clock[hidden] {
+  display: none;
+}
+.home-reading {
+  min-width: 0;
+  padding: 9px 12px 10px;
+  background: var(--color-surface);
+}
+.home-reading dt {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-faint);
+}
+.home-reading dd {
+  margin: 3px 0 0;
+  font-size: 18px;
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.home-reading.is-off dd {
+  color: var(--color-faint);
+}
+.home-reading.is-bad dd {
+  color: var(--color-danger);
+}
+
+.home-sheet-note {
+  margin: 0;
+  padding: 9px 12px;
+  border-top: 1px solid var(--color-line);
+  font-size: 13px;
+  color: var(--color-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.home-editor {
+  padding: 14px 12px 4px;
+}
+.home-editor-row + .home-editor-row {
+  margin-top: 16px;
+}
+.home-editor .input {
+  height: 40px;
+  font-size: 16px;
+}
+.home-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.home-seg {
+  width: auto;
+  flex: 1 1 15rem;
+  max-width: 24rem;
+}
+.home-seg button {
+  min-height: 34px;
+}
+.home-every {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--color-muted);
+}
+.home-toggles {
+  padding-top: 6px;
+  border-top: 1px solid var(--color-line);
+}
+
+.home-host-note {
+  margin: 8px 0 0;
+  font-size: 12.5px;
+  color: var(--color-faint);
+}
+
+.home-create {
+  margin-top: 20px;
+  width: 100%;
+  height: 52px;
+}
+
+.home-err {
+  margin: 10px 0 0;
+  font-size: 14px;
+  color: var(--color-danger);
+}
+.home-err-sm {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  line-height: 1.3;
+  color: var(--color-danger);
+}
+
+/* ── Join ── */
+
+.home-code {
+  min-width: 0;
+  flex: 1;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: 0.32em;
+  text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
+}
+.home-code::placeholder {
+  font-size: 15px;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--color-faint);
+}
+.home-join {
+  height: 44px;
+  flex-shrink: 0;
+  padding: 0 20px;
+}
+
+/* ── Recent ── */
+
+.home-recent {
+  margin-top: 36px;
+}
+.home-recent ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.home-recent-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  column-gap: 14px;
+  padding: 8px 0;
+  border-top: 1px solid var(--color-line);
+}
+.home-recent-row:last-child {
+  border-bottom: 1px solid var(--color-line);
+}
+.home-recent-code {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  font-variant-numeric: tabular-nums;
+}
+.home-recent-meta {
+  min-width: 0;
+  font-size: 13px;
+  color: var(--color-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.home-recent-actions {
+  display: flex;
+  gap: 4px;
+}
+.home-small {
+  height: 40px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+
+.home-foot {
+  margin-top: auto;
+  width: 100%;
+  max-width: 1040px;
+  margin-left: auto;
+  margin-right: auto;
+  padding: 56px 16px 24px;
+  font-size: 12px;
+  color: var(--color-faint);
+}
+
+@media (min-width: 640px) {
+  .home-wrap {
+    padding-top: clamp(40px, 10vh, 112px);
+  }
+  .home-wrap,
+  .home-foot {
+    padding-left: 32px;
+    padding-right: 32px;
+  }
+  .home-title {
+    font-size: 40px;
+  }
+  .home-lede {
+    font-size: 16px;
+  }
+  .home-small {
+    height: 32px;
+  }
+}
+
+@media (min-width: 860px) {
+  .home-grid {
+    margin-top: 52px;
+    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  }
+  .home-start {
+    padding-right: 48px;
+  }
+  .home-side {
+    margin-top: 0;
+    padding-top: 0;
+    padding-left: 48px;
+    border-top: 0;
+    border-left: 1px solid var(--color-line);
+  }
+  .home-reading {
+    padding: 10px 14px 11px;
+  }
+  .home-reading dd {
+    font-size: 20px;
+  }
+  .home-sheet-note {
+    padding: 10px 14px;
+  }
+  .home-editor {
+    padding: 16px 14px 4px;
+  }
+}
