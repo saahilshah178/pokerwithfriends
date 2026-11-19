@@ -95,6 +95,7 @@ export function resetBlindProgress(c: Ctx, level: number): void {
   bp.orbit = null;
   bp.clockMs = 0;
   if (bp.clockSince !== null) bp.clockSince = c.now;
+  bp.skipHand = handLive(c.s) ? c.s.hand!.state.n : null;
   c.touch();
 }
 
@@ -515,7 +516,8 @@ function finishHand(c: Ctx): void {
   storeHandRecord(c);
 
   const bp = s.blinds;
-  bp.hands += 1;
+  if (bp.skipHand === st.n) bp.skipHand = null;
+  else bp.hands += 1;
   if (bp.orbit) {
     bp.orbit.done += 1;
     if (bp.orbit.done >= bp.orbit.size) {

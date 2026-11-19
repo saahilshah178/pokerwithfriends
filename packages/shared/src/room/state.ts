@@ -99,6 +99,8 @@ export interface BlindProgress {
   clockMs: number;
   /** When the clock started running, or null while stopped. */
   clockSince: number | null;
+  /** A live hand that started before the last reset of this level; its completion does not count. */
+  skipHand: number | null;
 }
 
 export interface RoomState {
@@ -169,7 +171,7 @@ export function emptyStats(): PlayerStats {
 }
 
 export function emptyBlindProgress(): BlindProgress {
-  return { level: 0, hands: 0, orbits: 0, orbit: null, clockMs: 0, clockSince: null };
+  return { level: 0, hands: 0, orbits: 0, orbit: null, clockMs: 0, clockSince: null, skipHand: null };
 }
 
 export function newPlayer(id: string, token: string | null, name: string): PlayerRec {
@@ -286,8 +288,4 @@ export function levelBlinds(settings: RoomSettings, index: number): BlindLevel {
   const clamp = (n: number, min: number) => (Number.isFinite(n) ? Math.max(min, Math.min(MAX_BLIND, Math.round(n))) : MAX_BLIND);
   const bb = clamp(raw.bb, 1);
   return { sb: Math.min(bb, clamp(raw.sb, 0)), bb, ante: clamp(raw.ante, 0) };
-}
-
-export function displayName(s: RoomState, playerId: string): string {
-  return s.players.find((p) => p.id === playerId)?.name ?? s.hand?.names[playerId] ?? 'Someone';
 }

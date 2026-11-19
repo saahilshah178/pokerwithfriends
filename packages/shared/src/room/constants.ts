@@ -46,7 +46,6 @@ export const EMOTE_MIN_INTERVAL_MS = 1000;
 export const TOKEN_MIN_LENGTH = 8;
 export const TOKEN_MAX_LENGTH = 200;
 export const MAX_EMOTE_LENGTH = 16;
-export const MAX_ID_LENGTH = 64;
 export const HANDS_PAGE_DEFAULT = 20;
 export const HANDS_PAGE_MAX = 50;
 /** Largest stack the host may set. */
