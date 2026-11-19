@@ -26,6 +26,7 @@ export const DEFAULT_SETTINGS: RoomSettings = {
   stats: true,
   handHistory: true,
   chat: 'everyone',
+  whispers: true,
   chipValue: 0,
   currency: '$',
 };
@@ -153,6 +154,7 @@ export function applySettingsPatch(base: RoomSettings, patch: unknown): RoomSett
   if (has('handHistory')) next.handHistory = bool(p.handHistory, base.handHistory);
 
   if (has('chat')) next.chat = oneOf(p.chat, ['everyone', 'seated', 'off'] as const, base.chat);
+  if (has('whispers')) next.whispers = bool(p.whispers, base.whispers);
   if (has('chipValue')) next.chipValue = float(p.chipValue, L.chipValue.min, L.chipValue.max, base.chipValue);
   if (has('currency') && typeof p.currency === 'string') {
     next.currency = p.currency.trim().slice(0, 3) || base.currency;

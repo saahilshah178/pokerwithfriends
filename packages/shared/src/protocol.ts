@@ -98,6 +98,8 @@ export interface RoomSettings {
   handHistory: boolean;
 
   chat: 'everyone' | 'seated' | 'off';
+  /** Players may send private messages (whispers) to one another. Needs chat to be on. */
+  whispers: boolean;
   /** Real-money value of one chip, used only by the settle-up screen. 0 = play money. */
   chipValue: number;
   /** Currency symbol for the settle-up screen. */
@@ -412,6 +414,12 @@ export interface ChatMessage {
   playerId: string | null;
   name: string;
   text: string;
+  /**
+   * Set on a whisper: the one player, besides the sender, who receives it.
+   * Nobody else (not even the host) is ever sent the message. null for
+   * ordinary table chat.
+   */
+  to: { playerId: string; name: string } | null;
 }
 
 // ───────────────────────────── Hand history ─────────────────────────────
@@ -521,7 +529,8 @@ export type ClientMessage =
   | { type: 'show'; cards: 'both' | 0 | 1 }
   | { type: 'ritVote'; agree: boolean }
   | { type: 'rabbit' }
-  | { type: 'chat'; text: string }
+  /** With `to` (a player id) the message is a whisper only that player and you can see. */
+  | { type: 'chat'; text: string; to?: string }
   | { type: 'emote'; emoji: string; target?: string }
   /** Page through hand summaries, newest first. Refused when `settings.handHistory` is off. */
   | { type: 'getHands'; before?: number; limit?: number }
