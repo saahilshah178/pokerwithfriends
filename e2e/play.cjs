@@ -207,6 +207,27 @@ async function main() {
       note('host has no chat box');
     }
 
+    // ── A whisper reaches one player and nobody else ──
+    const secret = `psst ${code.toLowerCase()}`;
+    const friend = players[1];
+    await host.page.getByRole('button', { name: /^Send to:/ }).click();
+    await host.page.getByRole('option', { name: new RegExp(`^${friend.name}`) }).click();
+    const whisperBox = host.page.getByRole('textbox', { name: new RegExp(`Whisper to ${friend.name}`) });
+    await whisperBox.fill(secret);
+    await whisperBox.press('Enter');
+    await sleep(900);
+    if (!(await friend.page.getByText(secret).first().isVisible().catch(() => false))) note('the whisper did not reach its recipient');
+    if (!(await friend.page.getByText(new RegExp(`${host.name} whispered to you`)).first().isVisible().catch(() => false))) {
+      note('the recipient does not see the message marked as a whisper');
+    }
+    if (!(await host.page.getByText(new RegExp(`You whispered to ${friend.name}`)).first().isVisible().catch(() => false))) {
+      note('the sender does not see their own whisper marked as one');
+    }
+    for (const other of players.slice(2)) {
+      if ((await other.page.getByText(secret).count()) > 0) note(`${other.name} can see a whisper meant for ${friend.name}`);
+    }
+    await host.page.getByRole('button', { name: 'Back to Everyone' }).click();
+
     // ── Host changes settings in the dialog; a guest sees them, read-only ──
     await host.page.getByRole('button', { name: 'Game settings' }).click();
     const dialog = host.page.getByRole('dialog');

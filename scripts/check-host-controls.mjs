@@ -25,6 +25,8 @@ class Client {
     this.view = null;
     this.errors = [];
     this.events = [];
+    this.chats = [];
+    this.raw = [];
     this.notices = [];
     this.autoplay = true;
     this.acted = '';
@@ -49,7 +51,10 @@ class Client {
           this.onState();
         } else if (message.type === 'error') {
           this.errors.push(message.code);
+        } else if (message.type === 'chat') {
+          this.chats.push(message.message);
         }
+        this.raw.push(event.data);
       };
     });
   }
@@ -258,6 +263,41 @@ async function main() {
   guest.send({ type: 'getHands' });
   await sleep(400);
   check(guest.errors.slice(historyErrors).includes('not_allowed'), 'with hand history off getHands is refused');
+
+  // ── Whispers reach only the two people involved ──
+  const third = new Client('Third', code);
+  await third.connect();
+  const secret = `psst ${Math.random().toString(36).slice(2)}`;
+  const hostId = host.view.you.playerId;
+  const guestId = guest.view.you.playerId;
+  guest.send({ type: 'chat', text: `hello table ${secret.slice(5)}` });
+  guest.send({ type: 'chat', text: secret, to: third.view.you.playerId });
+  await until(() => third.chats.some((m) => m.text === secret), 'the whisper to arrive');
+  await sleep(400);
+  const whisper = third.chats.find((m) => m.text === secret);
+  check(whisper?.to?.playerId === third.view.you.playerId && whisper.playerId === guestId, 'a whisper reaches the player it was sent to');
+  check(guest.chats.some((m) => m.text === secret), 'and is echoed to the sender');
+  check(host.chats.some((m) => m.text.startsWith('hello table')), 'table chat still reaches everyone');
+  check(!host.raw.some((frame) => frame.includes(secret)), 'nothing the host receives contains the whisper, not even as the host');
+  const lurker = new Client('Lurker', code);
+  await lurker.connect();
+  check(!lurker.raw.some((frame) => frame.includes(secret)), 'someone who joins later does not get it in the chat history');
+  const thirdAgain = new Client('Third', code, third.token);
+  await thirdAgain.connect();
+  check(thirdAgain.raw.some((frame) => frame.includes(secret)), 'the recipient still has it after reconnecting');
+  const refusedBefore = guest.errors.length;
+  guest.send({ type: 'chat', text: 'to myself', to: guestId });
+  guest.send({ type: 'chat', text: 'to nobody', to: 'p_does_not_exist' });
+  await sleep(400);
+  check(guest.errors.length - refusedBefore === 2, 'whispers to yourself or to nobody are refused');
+  await sleep(5200); // let the chat rate limit clear so the next refusal is about the setting
+  host.send({ type: 'host', cmd: 'updateSettings', patch: { whispers: false } });
+  await until(() => guest.view.settings.whispers === false, 'whispers off');
+  const offBefore = guest.errors.length;
+  guest.send({ type: 'chat', text: 'still there?', to: hostId });
+  await sleep(400);
+  check(guest.errors.slice(offBefore).includes('not_allowed') && !host.chats.some((m) => m.text === 'still there?'), 'the host can turn whispers off');
+  for (const extra of [third, lurker, thirdAgain]) extra.socket.close();
 
   host.socket.close();
   guest.socket.close();
