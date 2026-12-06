@@ -6,11 +6,13 @@ import type { ReactNode } from 'react';
 import { create } from 'zustand';
 import { Modal } from '../components/Modal';
 import { PlayingCard } from '../components/PlayingCard';
+import type { CardSize } from '../components/PlayingCard';
 import { formatChips, useChipFormat } from '../lib/format';
 import { formatCountdown, useServerNow } from '../lib/time';
 import { usePrefs } from '../store/prefs';
 import { useUI } from '../store/ui';
 import { act, useActionPending } from './actions';
+import { choiceWaitText, plural, sendChoice, toggleCard, useChoicePick } from './choice';
 import { tableSend } from './net';
 import { availablePreActions, pendingCallAmount, usePreAction } from './preActions';
 import type { PreActionKind } from './preActions';
@@ -33,7 +35,8 @@ function typing(e: KeyboardEvent): boolean {
   return el.isContentEditable || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT';
 }
 
-export function ActionBar({ view, compact }: { view: RoomView; compact: boolean }) {
+/** `wide`: a compact bar with room for a single row of controls (a phone held sideways). */
+export function ActionBar({ view, compact, wide = false }: { view: RoomView; compact: boolean; wide?: boolean }) {
   const seated = view.you.seat !== null;
   return (
     <footer
@@ -41,7 +44,7 @@ export function ActionBar({ view, compact }: { view: RoomView; compact: boolean 
       style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
     >
       <div className={clsx('mx-auto flex w-full max-w-6xl', compact ? 'flex-col gap-2 px-2 pt-2 pb-2' : 'items-end gap-4 px-4 py-3')}>
-        {seated ? <SeatedControls view={view} compact={compact} /> : <SpectatorControls view={view} compact={compact} />}
+        {seated ? <SeatedControls view={view} compact={compact} wide={wide} /> : <SpectatorControls view={view} compact={compact} />}
       </div>
     </footer>
   );
@@ -84,7 +87,7 @@ function SpectatorControls({ view, compact }: { view: RoomView; compact: boolean
 
 // ───────── Seated players ─────────
 
-function SeatedControls({ view, compact }: { view: RoomView; compact: boolean }) {
+function SeatedControls({ view, compact, wide }: { view: RoomView; compact: boolean; wide: boolean }) {
   const you = view.you;
   const hand = view.hand;
   const pre = availablePreActions(view);
@@ -96,6 +99,7 @@ function SeatedControls({ view, compact }: { view: RoomView; compact: boolean })
   let main: ReactNode;
   if (leaving) main = <IdleStatus view={view} compact={compact} text="You'll leave your seat when this hand ends" />;
   else if (you.mustVoteRit && hand?.ritVote) main = <RitPrompt deadline={hand.ritVote.deadline} compact={compact} />;
+  else if (you.mustChoose && hand?.stage === 'choice') main = <ChoiceControls view={view} compact={compact} wide={wide} />;
   else if (you.legal && hand) main = <TurnControls view={view} legal={you.legal} compact={compact} />;
   else if (you.canShow || you.canRabbit) main = <AfterHand view={view} compact={compact} />;
   else if (pre.length > 0) main = <PreActions view={view} kinds={pre} compact={compact} />;
@@ -218,7 +222,9 @@ function IdleStatus({ view, compact, text: fixed }: { view: RoomView; compact: b
   const hs = seatInHand(view.hand, view.you.seat);
   const live = view.hand !== null && view.hand.stage !== 'complete';
   let text = '';
+  const waiting = choiceWaitText(view);
   if (fixed) text = fixed;
+  else if (waiting) text = waiting;
   else if (view.phase === 'lobby') text = 'Waiting for the game to start';
   else if (view.phase === 'ended') text = 'Game over';
   else if (me?.status === 'busted' || (me && me.stack === 0 && !hs))
@@ -291,7 +297,9 @@ function TurnControls({ view, legal, compact }: { view: RoomView; legal: LegalAc
   const modalOpen = useUI((s) => s.modal !== null);
 
   const { minRaiseTo: min, maxRaiseTo: max, canRaise } = legal;
+  // Only one raise size left: all-in, or in pot-limit possibly the pot.
   const onlyAllIn = canRaise && min >= max;
+  const maxWord = legal.maxIsAllIn ? 'All-in' : 'Pot';
   const [raiseTo, setRaiseTo] = useState(min);
   const [text, setText] = useState(String(min));
   const [raiseOpen, setRaiseOpen] = useState(false);
@@ -317,7 +325,7 @@ function TurnControls({ view, legal, compact }: { view: RoomView; legal: LegalAc
   const timeChipOk = view.settings.turnTimeSec > 0 && hand.actionDeadline !== null && (me?.timeChips ?? 0) > 0;
   const callAllIn = !legal.canCheck && legal.callAmount >= stack;
   const isBet = hand.currentBet === 0;
-  const raiseLabel = raiseTo >= max ? `All-in ${fmt(max)}` : isBet ? `Bet ${fmt(raiseTo)}` : `Raise to ${fmt(raiseTo)}`;
+  const raiseLabel = raiseTo >= max ? `${maxWord} ${fmt(max)}` : isBet ? `Bet ${fmt(raiseTo)}` : `Raise to ${fmt(raiseTo)}`;
 
   const doFold = () => {
     if (legal.canCheck && !confirmFold) {
@@ -517,12 +525,16 @@ function TurnControls({ view, legal, compact }: { view: RoomView; legal: LegalAc
         {canRaise && (
           <button
             type="button"
-            className={clsx('pwf-act', onlyAllIn || raiseTo >= max ? 'pwf-act-allin' : 'pwf-act-raise', compact ? 'flex-[1.3]' : 'min-w-40')}
+            className={clsx(
+              'pwf-act',
+              legal.maxIsAllIn && (onlyAllIn || raiseTo >= max) ? 'pwf-act-allin' : 'pwf-act-raise',
+              compact ? 'flex-[1.3]' : 'min-w-40',
+            )}
             onClick={doRaise}
             disabled={pending}
           >
             <span className="chips flex items-center gap-1">
-              {onlyAllIn ? `All-in ${fmt(max)}` : compact && !raiseOpen ? (
+              {onlyAllIn ? `${maxWord} ${fmt(max)}` : compact && !raiseOpen ? (
                 <>
                   {isBet ? 'Bet' : 'Raise'} <ChevronUp size={15} />
                 </>
@@ -565,33 +577,42 @@ function RitPrompt({ deadline, compact }: { deadline: number; compact: boolean }
 
 function AfterHand({ view, compact }: { view: RoomView; compact: boolean }) {
   const you = view.you;
-  const cards = seatInHand(view.hand, you.seat)?.cards;
+  const cards = seatInHand(view.hand, you.seat)?.cards ?? [];
+  // Only the cards the table has not seen yet.
+  const hidden = cards.map((_, i) => i).filter((i) => !you.shownCards[i]);
+  const ordinal = ['first', 'second', 'third', 'fourth', 'fifth'];
   return (
-    <div className={clsx('flex items-center gap-2', compact && 'w-full')}>
-      {you.canShow && cards && (
+    <div className={clsx('flex items-center gap-2', compact && 'w-full flex-wrap justify-center')}>
+      {you.canShow && hidden.length > 0 && (
         <>
-          <button type="button" className={clsx('pwf-act pwf-act-call', compact ? 'flex-[1.4]' : 'min-w-36')} onClick={() => tableSend({ type: 'show', cards: 'both' })}>
+          <button
+            type="button"
+            className={clsx('pwf-act pwf-act-call', compact ? 'min-w-0 flex-[1.4]' : 'min-w-36')}
+            onClick={() => tableSend({ type: 'show', cards: 'all' })}
+          >
             <span className="flex items-center gap-1.5">
-              <Eye size={15} /> Show cards
+              <Eye size={15} /> {hidden.length < cards.length ? 'Show the rest' : 'Show cards'}
             </span>
           </button>
-          {([0, 1] as const)
-            .filter((i) => !you.shownCards[i])
-            .map((i) => (
-            <button
-              key={i}
-              type="button"
-              className="pwf-act pwf-act-fold !px-2"
-              onClick={() => tableSend({ type: 'show', cards: i })}
-              title={`Show only your ${i === 0 ? 'first' : 'second'} card`}
-              aria-label={`Show ${i === 0 ? 'first' : 'second'} card`}
-            >
-              <span className="flex items-center gap-1.5">
-                <PlayingCard card={cards[i] ?? null} size="xs" />
-                {!compact && <span className="text-xs">Show</span>}
-              </span>
-            </button>
-          ))}
+          {hidden.length > 1 && (
+            <div className="flex shrink-0 gap-1" role="group" aria-label="Show one card">
+              {hidden.map((i) => (
+                <button
+                  key={i}
+                  type="button"
+                  className={clsx('pwf-act pwf-act-fold', cards.length > 2 || compact ? '!px-1' : '!px-2')}
+                  onClick={() => tableSend({ type: 'show', cards: i })}
+                  title={`Show only your ${ordinal[i] ?? `card ${i + 1}`}${ordinal[i] ? ' card' : ''}`}
+                  aria-label={`Show ${ordinal[i] ?? `card ${i + 1}`}${ordinal[i] ? ' card' : ''}`}
+                >
+                  <span className="flex items-center gap-1.5">
+                    <PlayingCard card={cards[i] ?? null} size="xs" />
+                    {!compact && cards.length <= 2 && <span className="text-xs">Show</span>}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
         </>
       )}
       {you.canRabbit && (
@@ -601,6 +622,179 @@ function AfterHand({ view, compact }: { view: RoomView; compact: boolean }) {
           </span>
         </button>
       )}
+    </div>
+  );
+}
+
+// ───────── Choice step: discard, expose, redraw ─────────
+
+
+function ChoiceClock({ deadline }: { deadline: number | null }) {
+  const now = useServerNow(deadline === null ? null : 250);
+  if (deadline === null) return null;
+  const left = deadline - now;
+  return (
+    <span className={clsx('chips text-xs', left < 5000 ? 'pwf-urgent-text text-danger' : 'text-muted')}>{formatCountdown(left)} to decide</span>
+  );
+}
+
+function ChoiceControls({ view, compact, wide }: { view: RoomView; compact: boolean; wide: boolean }) {
+  const fmt = useChipFormat();
+  const hand = view.hand!;
+  const ask = view.you.mustChoose!;
+  const choice = hand.choice;
+  const cards = seatInHand(hand, view.you.seat)?.cards ?? [];
+  const hotkeys = usePrefs((p) => p.hotkeys);
+  const modalOpen = useUI((s) => s.modal !== null);
+  const pick = useChoicePick((s) => (s.hand === hand.n && s.kind === ask.kind ? s : null));
+  const picked = pick?.cards ?? [];
+  const sent = pick?.sent ?? false;
+  const ready = picked.length === ask.count;
+  const deadline = choice?.deadline ?? null;
+
+  const toggle = (i: number) => toggleCard(hand.n, ask.kind, ask.count, i);
+  const confirm = () => {
+    if (ready) sendChoice(hand.n, ask.kind, ask.count);
+  };
+
+  // Hotkeys: 1–5 mark a card, Enter confirms.
+  const handlers = useRef({ toggle, confirm });
+  handlers.current = { toggle, confirm };
+  useEffect(() => {
+    if (!hotkeys || modalOpen || ask.kind === 'redraw') return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || typing(e)) return;
+      const n = Number(e.key);
+      if (Number.isInteger(n) && n >= 1 && n <= cards.length) handlers.current.toggle(n - 1);
+      // Enter confirms from anywhere but another button (including from a card you just marked).
+      else if (e.key === 'Enter' && !(e.target instanceof HTMLElement && e.target.closest('button:not(.pwf-pick)'))) handlers.current.confirm();
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [hotkeys, modalOpen, ask.kind, cards.length]);
+
+  const title =
+    ask.kind === 'discard' ? `Discard ${plural(ask.count, 'card')}` : ask.kind === 'expose' ? `Show ${ask.count === 1 ? 'one card' : plural(ask.count, 'card')}` : 'Keep or trade in?';
+  const hint =
+    ask.kind === 'discard'
+      ? `Tap the ${ask.count === 1 ? 'card' : 'cards'} to throw away`
+      : ask.kind === 'expose'
+        ? `Everyone will see the ${ask.count === 1 ? 'card' : 'cards'} you pick`
+        : ask.cost > 0
+          ? `New cards cost ${fmt(ask.cost)}`
+          : 'New cards are free';
+  // A phone held upright stacks title, cards and button; anything wider keeps them on one row.
+  const stacked = compact && !wide;
+  const header = (
+    <div className={clsx('flex min-w-0 flex-col leading-tight', stacked ? 'items-center text-center' : compact ? 'shrink items-start' : 'items-end text-right')}>
+      <div className="text-sm font-semibold text-ink">
+        {title}
+        {stacked && (
+          <>
+            {' · '}
+            <ChoiceClock deadline={deadline} />
+          </>
+        )}
+      </div>
+      {!stacked && (
+        <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted">
+          {!compact && <span>{hint}</span>}
+          <ChoiceClock deadline={deadline} />
+        </div>
+      )}
+      {stacked && <div className="text-xs text-muted">{hint}</div>}
+    </div>
+  );
+
+  if (ask.kind === 'redraw') {
+    const all = cards.length === 2 ? 'both' : 'all';
+    return (
+      <div className={clsx('flex items-center', stacked ? 'w-full flex-col gap-2' : compact ? 'w-full gap-2' : 'gap-3')}>
+        {header}
+        <div className="flex shrink-0 gap-1" aria-hidden="true">
+          {cards.map((c, i) => (
+            <PlayingCard key={i} card={c} size={compact ? 'sm' : 'md'} />
+          ))}
+        </div>
+        <div className={clsx('flex gap-2', stacked ? 'w-full' : compact && 'min-w-0 flex-1')}>
+          <button
+            type="button"
+            className={clsx('pwf-act pwf-act-call', compact ? 'flex-1' : 'min-w-36')}
+            onClick={() => sendChoice(hand.n, 'redraw', 0, false)}
+            disabled={sent}
+          >
+            Keep my cards
+          </button>
+          <button
+            type="button"
+            className={clsx('pwf-act pwf-act-raise', compact ? 'flex-[1.3]' : 'min-w-44')}
+            onClick={() => sendChoice(hand.n, 'redraw', 0, true)}
+            disabled={sent}
+          >
+            <span>Trade in {all} for new cards</span>
+            {ask.cost > 0 && <span className="chips text-[11px] font-semibold opacity-80">costs {fmt(ask.cost)}</span>}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // Large enough to tap comfortably on an upright phone; on a phone held sideways no taller than the buttons.
+  const size: CardSize = stacked ? (cards.length > 4 ? 'md' : 'lg') : compact ? 'sm' : 'md';
+  const verb = ask.kind === 'discard' ? 'Discard' : 'Show';
+  const left = ask.count - picked.length;
+  const confirmLabel = ask.kind === 'discard' ? `Discard ${plural(ask.count, 'card')}` : 'Turn face up';
+  const status = sent ? 'Sent' : left === 0 ? null : left === ask.count ? (ask.count === 1 ? 'Pick a card' : `Pick ${ask.count} cards`) : `Pick ${left} more`;
+  return (
+    <div className={clsx('flex items-center', stacked ? 'w-full flex-col gap-2' : compact ? 'w-full gap-3' : 'gap-4')}>
+      {header}
+      <div className="flex shrink-0 justify-center gap-1.5" role="group" aria-label={title}>
+        {cards.map((c, i) => {
+          const on = picked.includes(i);
+          return (
+            <button
+              key={`${i}-${c}`}
+              type="button"
+              className={clsx('pwf-pick relative rounded-lg', on && (ask.kind === 'discard' ? 'pwf-pick-discard' : 'pwf-pick-expose'))}
+              aria-pressed={on}
+              aria-label={`${verb} card ${i + 1}`}
+              title={hotkeys && !compact ? `${verb} this card (${i + 1})` : undefined}
+              onClick={() => toggle(i)}
+              disabled={sent}
+            >
+              <PlayingCard card={c} size={size} />
+              {on && (
+                <span className="pwf-pick-badge" aria-hidden="true">
+                  {ask.kind === 'discard' ? <X size={13} strokeWidth={3.5} /> : <Eye size={13} strokeWidth={2.5} />}
+                </span>
+              )}
+              {hotkeys && !compact && <span className="pwf-pick-key">{i + 1}</span>}
+            </button>
+          );
+        })}
+      </div>
+      <button
+        type="button"
+        className={clsx(
+          'pwf-act',
+          ask.kind === 'discard' ? 'pwf-act-raise' : 'pwf-act-call',
+          stacked ? 'w-full' : compact ? 'min-w-0 flex-1' : 'min-w-40',
+        )}
+        onClick={confirm}
+        disabled={!ready || sent}
+      >
+        <span className="flex items-center gap-1.5">
+          {sent && <Check size={15} strokeWidth={3} />}
+          {confirmLabel}
+        </span>
+        {status ? (
+          <span className="text-[11px] font-semibold opacity-80">{status}</span>
+        ) : (
+          hotkeys && !compact && <span className="kbd">↵</span>
+        )}
+      </button>
     </div>
   );
 }
