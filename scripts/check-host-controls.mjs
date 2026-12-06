@@ -2,8 +2,9 @@
 /**
  * Checks the host-control features end to end against a running room server:
  * host-only settings, starting stack, the per-turn timer, time chips, blinds
- * that keep increasing after a set number of hands, host restocks, fixed
- * names, and the stats / hand-history switches.
+ * that keep increasing after a set number of hands, the choice of game for a
+ * number of hands, host restocks, fixed names, and the stats / hand-history
+ * switches.
  *
  *   node scripts/check-host-controls.mjs --server http://localhost:8787
  */
@@ -37,7 +38,7 @@ class Client {
       const socket = new WebSocket(`${SERVER.replace(/^http/, 'ws')}/api/rooms/${this.code}/ws`);
       this.socket = socket;
       const timer = setTimeout(() => reject(new Error(`${this.name}: no welcome`)), 10_000);
-      socket.onopen = () => socket.send(JSON.stringify({ type: "hello", protocol: 2, token: this.token, name: this.name }));
+      socket.onopen = () => socket.send(JSON.stringify({ type: "hello", protocol: 3, token: this.token, name: this.name }));
       socket.onmessage = (event) => {
         const message = JSON.parse(event.data);
         if (message.type === 'welcome') {
@@ -67,15 +68,29 @@ class Client {
     return this.view.players.find((p) => p.id === this.view.you.playerId);
   }
 
-  /** Passive play so hands finish quickly: check when free, otherwise call. */
+  /** Passive play so hands finish quickly: check when free, otherwise call; answer any choice at random. */
   onState() {
     const { hand, you } = this.view;
-    if (!this.autoplay || !hand || !you.legal) return;
+    if (!this.autoplay || !hand) return;
+    if (you.mustChoose && this.chosen !== `${hand.n}:${you.mustChoose.kind}`) {
+      this.chosen = `${hand.n}:${you.mustChoose.kind}`;
+      this.send(randomChoice(this.view));
+    }
+    if (!you.legal) return;
     const key = `${hand.n}:${hand.seq}`;
     if (this.acted === key) return;
     this.acted = key;
     this.send({ type: 'act', hand: hand.n, seq: hand.seq, action: you.legal.canCheck ? 'check' : 'call' });
   }
+}
+
+/** A valid `choose` message for `view.you.mustChoose`, picked at random. */
+function randomChoice(view) {
+  const ask = view.you.mustChoose;
+  if (ask.kind === 'redraw') return { type: 'choose', hand: view.hand.n, redraw: Math.random() < 0.5 };
+  const held = view.hand.seats.find((seat) => seat.seat === view.you.seat).cards.length;
+  const indexes = Array.from({ length: held }, (_, i) => i).sort(() => Math.random() - 0.5);
+  return { type: 'choose', hand: view.hand.n, cards: indexes.slice(0, ask.count) };
 }
 
 async function until(predicate, what, timeoutMs = 20_000) {
@@ -217,6 +232,31 @@ async function main() {
   host.send({ type: 'host', cmd: 'setBlindLevel', level: 1 });
   await until(() => host.view.blinds.level === 1, 'manual blind level change');
   check(host.view.blinds.sb === 5 && host.view.blinds.bb === 10, 'the host can set the blind level by hand');
+
+  // ── Another game for a number of hands, then back to no-limit Hold'em ──
+  const restockAll = () => {
+    for (const p of host.view.players) if (p.status === 'busted') host.send({ type: 'host', cmd: 'restock', playerId: p.id });
+  };
+  host.notices = [];
+  host.send({ type: 'host', cmd: 'updateSettings', patch: { variants: ['omaha'], variantHands: 1, betLimit: 'potLimit' } });
+  await until(() => host.view.variant.next === 'omaha', 'the game change');
+  check(host.view.variant.handsLeft === 1, 'the next hand is announced as the only hand of Omaha');
+  check(host.notices.some((n) => n.includes('game Texas Hold’em → Omaha for the next hand')), `everyone is told (${host.notices.join(' | ')})`);
+  await until(() => (restockAll(), guest.view.hand?.variant === 'omaha'), 'an Omaha hand', 30_000);
+  const omaha = guest.view.hand;
+  check(omaha.betLimit === 'potLimit' && omaha.seats.find((s) => s.seat === guest.view.you.seat).cards.length === 4, 'it is dealt pot-limit with four hole cards');
+  check(
+    guest.view.settings.variants.join() === 'holdem' && guest.view.settings.betLimit === 'noLimit' && guest.view.variant.handsLeft === null,
+    'while it is played the settings already say no-limit Hold’em',
+  );
+  check(host.notices.includes('Last hand of Omaha. The next hand is no-limit Texas Hold’em.'), 'and everyone is told');
+  await until(() => (restockAll(), guest.view.hand?.n > omaha.n), 'the hand after', 30_000);
+  check(guest.view.hand.variant === 'holdem' && guest.view.hand.betLimit === 'noLimit', 'the next hand is no-limit Hold’em');
+  host.send({ type: 'host', cmd: 'updateSettings', patch: { variants: ['faceUp'], variantHands: 1 } });
+  await until(() => (restockAll(), guest.view.hand?.variant === 'faceUp' && guest.view.hand.stage === 'betting'), 'a Face-Up hand to start betting', 30_000);
+  const up = guest.view.hand.seats.find((s) => s.seat !== guest.view.you.seat);
+  check(up.cards.filter((card) => card !== null).length === 1, 'in Face-Up Hold’em one of the other player’s cards is face up');
+  await until(() => (restockAll(), guest.view.hand?.variant === 'holdem'), 'back to Hold’em', 30_000);
 
   // ── Restocks: only the host, only for a busted player ──
   host.send({ type: 'host', cmd: 'stopAfterHand', value: true });

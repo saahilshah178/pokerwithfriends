@@ -58,7 +58,8 @@ function describeGameChange(before: RoomSettings, after: RoomSettings): string |
     const length = (n: number) => (n === 0 ? 'until changed' : handsText(n));
     return `game length ${length(before.variantHands)} → ${length(after.variantHands)}`;
   }
-  const run = after.variantHands > 0 ? ` for the next ${handsText(after.variantHands)}` : '';
+  const n = after.variantHands;
+  const run = n === 0 ? '' : n === 1 ? ' for the next hand' : ` for the next ${handsText(n)}`;
   return `game ${gamesText(before.variants)} → ${gamesText(after.variants)}${run}`;
 }
 
