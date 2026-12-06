@@ -3,7 +3,18 @@ import { seededRandomInt, startHand, stackedDeck, type StoredHandRecord } from '
 import type { RoomSettings } from '../protocol';
 import { botContext } from './flow';
 import { restoreRoom } from './index';
-import { HOST_TOKEN, Harness, actorConn, hiddenInRecord, leakedInRecordMessage, restockBusted, scanForLeaks } from './testkit';
+import { VARIANT_IDS, type VariantId } from '../variants';
+import {
+  HOST_TOKEN,
+  Harness,
+  actorConn,
+  chooseMessage,
+  chooserConns,
+  hiddenInRecord,
+  leakedInRecordMessage,
+  restockBusted,
+  scanForLeaks,
+} from './testkit';
 import type { Outgoing } from './types';
 
 describe('bot context', () => {
@@ -44,8 +55,11 @@ describe('bot context', () => {
 });
 
 describe('bots', () => {
-  it('a table of bots plus scripted humans plays many hands to completion', () => {
-    const h = new Harness({ seed: 7, settings: { turnTimeSec: 15, nextHandDelaySec: 2, runItTwice: 'ask', sevenDeuceBounty: 20, rebuy: 'host' } });
+  it('a table of bots plus scripted humans plays many hands of every game to completion', () => {
+    const h = new Harness({
+      seed: 7,
+      settings: { turnTimeSec: 15, nextHandDelaySec: 2, runItTwice: 'ask', sevenDeuceBounty: 20, rebuy: 'host', variants: [...VARIANT_IDS] },
+    });
     h.connect('h', HOST_TOKEN, 'Host');
     h.connect('p1', 'token-p1-xyz', 'P1');
     h.send('h', { type: 'sit', seat: 0 });
@@ -67,6 +81,7 @@ describe('bots', () => {
       for (const x of ['h', 'p1']) {
         const you = h.view(x).you;
         if (you.mustVoteRit) h.send(x, { type: 'ritVote', agree: rnd(2) === 0 });
+        if (you.mustChoose) h.send(x, chooseMessage(h, x, rnd));
       }
       // The host restocks anyone who busted, bots included (nobody rebuys by themselves).
       restockBusted(h);
@@ -76,6 +91,9 @@ describe('bots', () => {
       h.alarm();
     }
     expect(h.state.handCount).toBe(150);
+    const played = new Set<string>();
+    for (const json of h.store.listHands(null, 150)) played.add((JSON.parse(json) as StoredHandRecord).variant);
+    expect([...played].sort()).toEqual([...VARIANT_IDS].sort());
     const bots = h.state.players.filter((p) => p.isBot);
     expect(bots).toHaveLength(5);
     // Bots never use time chips or time out.
@@ -92,6 +110,11 @@ describe('bots', () => {
 const HUMANS = ['h', 'p1', 'p2', 'p3', 'p4'];
 const tokenOf = (c: string) => (c === 'h' ? HOST_TOKEN : `token-${c}-sim`);
 
+function randomVariants(rnd: (n: number) => number): VariantId[] {
+  const list = VARIANT_IDS.filter(() => rnd(4) === 0);
+  return list.length > 0 ? list : [VARIANT_IDS[rnd(VARIANT_IDS.length)]!];
+}
+
 function randomPatch(rnd: (n: number) => number): Partial<RoomSettings> {
   const options: (() => Partial<RoomSettings>)[] = [
     () => ({ turnTimeSec: [0, 5, 10, 30][rnd(4)]! }),
@@ -107,6 +130,8 @@ function randomPatch(rnd: (n: number) => number): Partial<RoomSettings> {
     () => ({ startingStack: 200 + rnd(3000), seatApproval: rnd(3) === 0 }),
     () => ({ timeChips: rnd(3), timeChipSec: 5 + rnd(20), nextHandDelaySec: 1 + rnd(4) }),
     () => ({ allowShowCards: rnd(2) === 0, rabbitHunt: rnd(2) === 0, chat: (['everyone', 'seated', 'off'] as const)[rnd(3)]!, whispers: rnd(4) !== 0 }),
+    () => ({ variants: randomVariants(rnd), variantHands: rnd(3) === 0 ? 0 : 1 + rnd(5), betLimit: rnd(2) === 0 ? 'potLimit' : 'noLimit' }),
+    () => ({ redrawFeeBB: rnd(4) }),
   ];
   return options[rnd(options.length)]!();
 }
@@ -116,7 +141,15 @@ function simulateRoom(seed: number, targetHands: number, seen: Set<string>): { c
   const h = new Harness({
     seed,
     roundTrip: true,
-    settings: { turnTimeSec: 10, nextHandDelaySec: 1, startingStack: 300 + rnd(1500), runItTwice: (['off', 'ask', 'always'] as const)[rnd(3)] },
+    settings: {
+      turnTimeSec: 10,
+      nextHandDelaySec: 1,
+      startingStack: 300 + rnd(1500),
+      runItTwice: (['off', 'ask', 'always'] as const)[rnd(3)],
+      variants: randomVariants(rnd),
+      variantHands: rnd(2) === 0 ? 0 : 1 + rnd(20),
+      betLimit: rnd(2) === 0 ? 'potLimit' : 'noLimit',
+    },
   });
   const humans = HUMANS.slice(0, 2 + rnd(4));
   for (const c of humans) h.connect(c, tokenOf(c), c.toUpperCase());
@@ -142,6 +175,7 @@ function simulateRoom(seed: number, targetHands: number, seen: Set<string>): { c
     seen.add(`phase:${h.state.phase}`);
     if (h.state.hand) seen.add(`stage:${h.state.hand.state.stage}`);
     if (h.state.hand?.state.runTwice) seen.add('twice');
+    if (h.state.hand) seen.add(`variant:${h.state.hand.state.variant}`);
     if (hands >= targetHands) break;
 
     const roll = rnd(100);
@@ -171,6 +205,21 @@ function simulateRoom(seed: number, targetHands: number, seen: Set<string>): { c
         h.alarm();
       } else h.tick(1000 + rnd(3000));
       continue;
+    }
+    if (roll < 60) {
+      // Whoever has a choice to make answers it: usually validly, sometimes late, twice or with junk.
+      const chooser = chooserConns(h, conns)[0];
+      if (chooser) {
+        const msg = chooseMessage(h, chooser, rnd) as Record<string, unknown>;
+        const r = rnd(12);
+        if (r === 0) h.send(chooser, { ...msg, hand: (msg.hand as number) - 1 });
+        else if (r === 1) h.send(chooser, { ...msg, cards: [0, 0, 'x'], redraw: 'maybe' });
+        else {
+          h.send(chooser, msg);
+          if (r === 2) h.send(chooser, msg);
+        }
+        continue;
+      }
     }
     if (roll < 76 && c) {
       const you = h.view(c).you;
@@ -352,8 +401,9 @@ describe('long seeded simulation', () => {
       calls += r.calls;
     }
     expect(calls).toBeGreaterThan(5000);
+    expect([...seen].filter((k) => k.startsWith('variant:')).length).toBeGreaterThan(8);
     // The chaos reached the interesting corners.
-    for (const k of ['phase:lobby', 'phase:running', 'phase:paused', 'phase:ended', 'stage:ritVote', 'stage:runout', 'stage:showdown', 'twice', 'whisper']) {
+    for (const k of ['phase:lobby', 'phase:running', 'phase:paused', 'phase:ended', 'stage:ritVote', 'stage:runout', 'stage:showdown', 'stage:choice', 'twice', 'whisper']) {
       expect(seen.has(k), k).toBe(true);
     }
     // Real bot decisions (Monte Carlo equity) make this much slower than the default timeout allows.
