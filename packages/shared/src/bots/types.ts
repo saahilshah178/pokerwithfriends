@@ -13,6 +13,12 @@ export interface BotContext {
   betLimit: BetLimit;
   /** The bot's hole cards right now: two in Hold'em, up to five in other variants. */
   hole: Card[];
+  /**
+   * Optional: which of the bot's own hole cards the whole table can see,
+   * parallel to `hole` (Face-Up Hold'em; `YouView.shownCards`). Left out, the
+   * bot assumes nothing about what its opponents know.
+   */
+  holeShown?: boolean[];
   /** Community cards dealt so far on the first board (0, 3, 4, 5 or, in Red River, up to 8). */
   board: Card[];
   /** Every board: one normally, two in Double Board (each wins half the pot). `boards[0]` is `board`. */
