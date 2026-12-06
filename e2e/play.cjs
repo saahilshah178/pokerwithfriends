@@ -4,7 +4,12 @@
  * it by link, sit down and play hands through the actual UI.
  *
  *   node e2e/play.cjs --web http://localhost:5173 --players 3 --hands 3
+ *   node e2e/play.cjs --game "Irish Poker" --hands 4
  *   node e2e/play.cjs --web https://pokerwithfriends.vercel.app --proxy --shots /tmp/shots
+ *
+ * `--game` picks another game than Texas Hold'em on the home page, by the name
+ * shown there; the players then also make the game's choices (discards, the
+ * face-up card, trading cards in) through the UI.
  *
  * Needs the web app and the room server it points at to be running. Uses the
  * Playwright that is installed on the machine (not a project dependency).
@@ -24,6 +29,7 @@ const WEB = (args.web ?? 'http://localhost:5173').replace(/\/+$/, '');
 const PLAYERS = Number(args.players ?? 3);
 const HANDS = Number(args.hands ?? 3);
 const BOTS = Number(args.bots ?? 1);
+const GAME = args.game && args.game !== 'true' ? args.game : null;
 const SHOTS = args.shots ?? null;
 const STALL_MS = Number(args.stall ?? 60_000);
 const NAMES = ['Hannah', 'Bilal', 'Chen', 'Dara', 'Emeka', 'Farah', 'Goran', 'Hiro'];
@@ -57,6 +63,33 @@ async function handNumber(page) {
   const text = await page.locator('header').first().innerText().catch(() => '');
   const match = text.match(/Hand #(\d+)/);
   return match ? Number(match[1]) : 0;
+}
+
+/** Answer a choice step (trade cards in, discard, turn a card face up) if this player is being asked. */
+async function chooseIfAsked(player, roll) {
+  const { page } = player;
+  const keep = page.getByRole('button', { name: /^Keep my cards/ }).first();
+  if (await keep.isVisible().catch(() => false)) {
+    const trade = page.getByRole('button', { name: /^Trade in/ }).first();
+    await (roll < 0.4 ? trade : keep).click({ timeout: 2000 }).catch(() => {});
+    return 'redraw';
+  }
+  const confirm = page.getByRole('button', { name: /^(Discard \d+ cards?|Turn face up)/ }).first();
+  if (!(await confirm.isVisible().catch(() => false))) return null;
+  const label = await confirm.innerText().catch(() => '');
+  const need = Number(/Discard (\d+)/.exec(label)?.[1] ?? 1);
+  const cards = page.getByRole('button', { name: /^(Discard|Show) card \d$/ });
+  const held = await cards.count();
+  const marked = await page.getByRole('button', { name: /^(Discard|Show) card \d$/, pressed: true }).count();
+  if (marked < need) {
+    // Mark from a different end each time so both ends of the hand get thrown away.
+    for (let k = marked; k < need; k++) {
+      const index = roll < 0.5 ? k : held - 1 - k;
+      await cards.nth(index).click({ timeout: 2000 }).catch(() => {});
+    }
+  }
+  await confirm.click({ timeout: 2000 }).catch(() => {});
+  return 'choice';
 }
 
 /** Take one action if this player has action buttons showing. Returns what was clicked. */
@@ -95,6 +128,13 @@ async function main() {
     players.push(host);
     await host.page.goto(WEB);
     await host.page.getByLabel('Your name').fill(host.name);
+    if (GAME) {
+      await host.page.getByRole('button', { name: 'Change game' }).click();
+      const escaped = GAME.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      await host.page.getByRole('list', { name: 'Games' }).getByRole('button', { name: new RegExp(`^${escaped}`), pressed: false }).first().click();
+      await host.page.getByRole('radio', { name: 'Whole game' }).click();
+      if (SHOTS) await host.page.screenshot({ path: `${SHOTS}/0-home-game.png`, fullPage: true });
+    }
     await host.page.getByRole('button', { name: /^Create/ }).click();
     await host.page.waitForURL(/\/room\/[A-Z0-9]+$/, { timeout: 20_000 });
     const code = host.page.url().split('/').pop();
@@ -142,6 +182,7 @@ async function main() {
     let lastProgress = Date.now();
     let lastHand = 0;
     let actions = 0;
+    let choices = 0;
     let shotMidHand = false;
     let reloaded = false;
     for (;;) {
@@ -154,8 +195,9 @@ async function main() {
       if (hand > HANDS) break;
 
       for (const player of players) {
-        const did = await actIfPossible(player, rand());
+        const did = (await chooseIfAsked(player, rand())) ?? (await actIfPossible(player, rand()));
         if (did) {
+          if (did === 'redraw' || did === 'choice') choices += 1;
           actions += 1;
           lastProgress = Date.now();
         }
@@ -193,6 +235,11 @@ async function main() {
     }
 
     console.log(`Played ${lastHand - 1} complete hands with ${actions} UI actions`);
+    if (GAME) {
+      const badge = await host.page.locator('header').first().innerText();
+      if (!badge.includes(GAME)) note(`top bar does not name the game "${GAME}": "${badge.replace(/\s+/g, ' ')}"`);
+      if (/Pineapple|Irish|Face-Up|Hollywood/.test(GAME) && !/Lazy/.test(GAME) && choices === 0) note(`no player was ever asked for a ${GAME} choice`);
+    }
 
     // ── Chat reaches the other players ──
     const message = `gg ${code}`;
