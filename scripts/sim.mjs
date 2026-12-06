@@ -74,6 +74,11 @@ const rand = () => {
   return seed / 0x1_0000_0000;
 };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/** Wait until `test()` holds, for at most `ms`: a far-away server answers later than a local one. */
+async function until(test, ms = 8000) {
+  const end = Date.now() + ms;
+  while (!test() && Date.now() < end) await sleep(50);
+}
 
 class Client {
   constructor(name, code) {
@@ -298,16 +303,19 @@ async function main() {
   const host = clients[0];
   if (!host.view.you.isHost) fail('creator is not the host');
 
+  // The sockets race each other: the people sit down before the bots take the free seats.
+  const seatedNow = () => host.view.seats.filter(Boolean).length;
   clients.forEach((client, i) => client.send({ type: 'sit', seat: i }));
+  await until(() => seatedNow() === PLAYERS);
   for (let i = 0; i < BOTS; i++) host.send({ type: 'host', cmd: 'addBot', level: ['easy', 'medium', 'hard'][i % 3] });
-  await sleep(500);
-  const seated = host.view.seats.filter(Boolean).length;
+  await until(() => seatedNow() === PLAYERS + BOTS);
+  const seated = seatedNow();
   if (seated !== PLAYERS + BOTS) fail(`expected ${PLAYERS + BOTS} seated, saw ${seated}`);
 
   // A non-host must not be able to run host commands.
   if (clients[1]) {
     clients[1].send({ type: 'host', cmd: 'start' });
-    await sleep(300);
+    await until(() => clients[1].errors.some((error) => error.code === 'not_host'));
     if (clients[1].view.phase !== 'lobby') fail('a non-host started the game');
     if (!clients[1].errors.some((error) => error.code === 'not_host')) fail('a non-host command was not refused with not_host');
     clients[1].errors = [];
