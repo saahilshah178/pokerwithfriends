@@ -1018,7 +1018,7 @@ describe('review: legalActionsFor agrees with applyAction', () => {
   it('boundaries for a normal raise', () => {
     const g = new Game({ players: [[0, 1000], [1, 1000], [2, 1000]], button: 0 });
     const l = g.legal(0)!;
-    expect(l).toEqual({ canCheck: false, callAmount: 10, canRaise: true, minRaiseTo: 20, maxRaiseTo: 1000 });
+    expect(l).toEqual({ canCheck: false, callAmount: 10, canRaise: true, minRaiseTo: 20, maxRaiseTo: 1000, maxIsAllIn: true });
     expect(g.try(0, { type: 'raise', amount: l.minRaiseTo - 1 }).ok).toBe(false);
     expect(g.try(0, { type: 'raise', amount: l.maxRaiseTo + 1 }).ok).toBe(false);
     expect(g.try(0, { type: 'raise', amount: l.minRaiseTo }).ok).toBe(true);

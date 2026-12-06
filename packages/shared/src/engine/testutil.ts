@@ -1,9 +1,13 @@
 // Test helpers (not exported from the engine index).
 import type { Card } from '../cards';
 import type { GameEvent } from '../protocol';
+import { variantRules, type PlayerChoice, type VariantId } from '../variants';
+import type { RandomInt } from './deck';
 import {
   advance,
   applyAction,
+  applyChoice,
+  forceChoices,
   declineRunItTwice,
   forceAction,
   legalActionsFor,
@@ -24,10 +28,18 @@ export interface GameCfg {
   button: number;
   blinds?: Partial<HandBlinds>;
   options?: Partial<HandOptions>;
+  /** Space-separated hole cards per seat, in deal order. */
   holes?: Record<number, string>;
-  board?: string;
+  /** One board, or two (Double Board). Past five cards: red-river extras. */
+  board?: string | [string, string];
+  /** Cards after the board(s) (second run-it-twice board, redraw stock…). */
+  extra?: string;
   deck?: Card[];
+  variant?: VariantId;
 }
+
+/** Shuffles nothing: `shuffleInPlace` with it keeps the order (used for redraws in tests). */
+export const keepOrder: RandomInt = (n) => n - 1;
 
 export const cards = (s: string) => s.split(' ').filter(Boolean) as Card[];
 
@@ -39,11 +51,15 @@ export class Game {
 
   constructor(cfg: GameCfg) {
     const seats = cfg.players.map(([s]) => s);
-    const holes: Record<number, [Card, Card]> = {};
-    for (const [k, v] of Object.entries(cfg.holes ?? {})) holes[Number(k)] = cards(v) as [Card, Card];
-    const deck = cfg.deck ?? stackedDeck(seats, cfg.button, holes, cards(cfg.board ?? ''));
+    const holes: Record<number, Card[]> = {};
+    for (const [k, v] of Object.entries(cfg.holes ?? {})) holes[Number(k)] = cards(v);
+    const rules = variantRules(cfg.variant ?? 'holdem');
+    const board = Array.isArray(cfg.board) ? cfg.board.map(cards) : cards(cfg.board ?? '');
+    const deck =
+      cfg.deck ?? stackedDeck(seats, cfg.button, holes, board, cards(cfg.extra ?? ''), { kind: rules.deck, holeCards: rules.holeCards });
     const r = startHand({
       n: 1,
+      variant: cfg.variant,
       players: cfg.players.map(([seat, stack]) => ({ seat, playerId: `p${seat}`, stack })),
       buttonSeat: cfg.button,
       blinds: { sb: 5, bb: 10, ante: 0, anteType: 'classic', ...cfg.blinds },
@@ -82,8 +98,35 @@ export class Game {
   decline(): this {
     return this.take(declineRunItTwice(this.state));
   }
-  show(seat: number, which: 'both' | 0 | 1): this {
+  show(seat: number, which: 'all' | 'both' | number): this {
     return this.take(showCards(this.state, seat, which));
+  }
+  choose(seat: number, choice: PlayerChoice, rnd: RandomInt = keepOrder): this {
+    return this.take(applyChoice(this.state, seat, choice, rnd));
+  }
+  discard(seat: number, ...idx: number[]): this {
+    return this.choose(seat, { kind: 'discard', cards: idx });
+  }
+  expose(seat: number, ...idx: number[]): this {
+    return this.choose(seat, { kind: 'expose', cards: idx });
+  }
+  redraw(seat: number, redraw: boolean, rnd: RandomInt = keepOrder): this {
+    return this.choose(seat, { kind: 'redraw', redraw }, rnd);
+  }
+  forceChoices(rnd: RandomInt = keepOrder): this {
+    return this.take(forceChoices(this.state, rnd));
+  }
+  /** Check/call every action and advance until the hand needs something else. */
+  checkDown(): this {
+    for (let i = 0; i < 300; i++) {
+      const w = this.state.waiting;
+      if (w.kind === 'action') {
+        const l = this.legal(w.seat)!;
+        this.act(w.seat, l.canCheck ? 'check' : 'call');
+      } else if (w.kind === 'advance') this.advance();
+      else return this;
+    }
+    throw new Error('checkDown did not finish');
   }
   /** Calls advance until the hand needs something else. */
   advanceAll(): this {
