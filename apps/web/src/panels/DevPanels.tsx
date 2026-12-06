@@ -4,9 +4,11 @@ import { useEffect, useState } from 'react';
 import { Toasts } from '../components/Toasts';
 import { Home } from '../pages/Home';
 import { useRoom } from '../store/room';
+import { TopBar } from '../table/TopBar';
 import { useUI } from '../store/ui';
 import type { ModalName, PanelTab } from '../store/ui';
 import { fixtureChat, fixtureHandRecords, fixtureHands, fixturePlayers, makeView } from './dev/fixtures';
+import type { FixtureGame } from './dev/fixtures';
 import { HandReplayModal } from './HandReplayModal';
 import { HostSettingsModal } from './HostSettingsModal';
 import { PrefsModal } from './PrefsModal';
@@ -21,11 +23,21 @@ interface Options {
   whispers: boolean;
   /** Stats and hand history on. */
   extras: boolean;
+  game: FixtureGame;
 }
+
+const GAMES: { id: FixtureGame; label: string }[] = [
+  { id: 'holdem', label: 'Hold’em' },
+  { id: 'omaha', label: 'Omaha, 6 left' },
+  { id: 'mix', label: 'Omaha + Big O' },
+  { id: 'lastHand', label: 'Last Irish hand' },
+  { id: 'hollywood', label: 'Hollywood' },
+];
 
 /**
  * Query parameters make every state reachable by URL (handy for screenshots):
- * ?viewer=guest&extras=0&chip=1&empty=1&home=1&chat=off&whispers=0&tab=ledger&modal=replay&hand=7&panel=0
+ * ?viewer=guest&extras=0&chip=1&empty=1&home=1&chat=off&whispers=0&tab=ledger&modal=replay&hand=7&panel=0&game=omaha
+ * (game: holdem, omaha, mix, lastHand or hollywood; see FixtureGame)
  */
 function readQuery(): Options & { tab: PanelTab | null; modal: ModalName | null; hand: number | null; panel: boolean } {
   const q = new URLSearchParams(window.location.search);
@@ -37,6 +49,7 @@ function readQuery(): Options & { tab: PanelTab | null; modal: ModalName | null;
     extras: q.get('extras') !== '0',
     chatMode: q.get('chat') === 'off' ? 'off' : q.get('chat') === 'seated' ? 'seated' : 'everyone',
     whispers: q.get('whispers') !== '0',
+    game: GAMES.find((g) => g.id === q.get('game'))?.id ?? 'holdem',
     tab: (q.get('tab') as PanelTab | null) ?? null,
     modal: (q.get('modal') as ModalName | null) ?? null,
     hand: q.get('hand') ? Number(q.get('hand')) : null,
@@ -46,7 +59,7 @@ function readQuery(): Options & { tab: PanelTab | null; modal: ModalName | null;
 
 function loadFixtures(o: Options): void {
   const empty = o.empty;
-  const view = makeView({ viewer: o.viewer, chipValue: o.chipValue ? 0.01 : 0, empty, extras: o.extras });
+  const view = makeView({ viewer: o.viewer, chipValue: o.chipValue ? 0.01 : 0, empty, extras: o.extras, game: o.game });
   view.settings = { ...view.settings, chat: o.chatMode, whispers: o.whispers };
   useRoom.setState({
     code: 'K7QX4M',
@@ -68,6 +81,7 @@ export default function DevPanels() {
   const modal = useUI((s) => s.modal);
   const panelTab = useUI((s) => s.panelTab);
   const panelOpen = useUI((s) => s.panelOpen);
+  const view = useRoom((s) => s.view);
 
   useEffect(() => {
     useUI.setState({
@@ -133,77 +147,97 @@ export default function DevPanels() {
             <Home />
           </>
         ) : (
-          <div className="mx-auto w-full max-w-3xl space-y-5 p-4 sm:p-6">
-            <div>
-              <h1 className="text-xl font-bold">Panels gallery</h1>
-              <p className="mt-1 text-sm text-muted">
-                Fixture data, no server. Host actions show a “Not connected” toast instead of reaching a server.
-              </p>
+          <>
+            {view && (
+              // The top bar as the table shows it at this width (compact below 820px).
+              <div className="sticky top-0 z-30 border-b border-line bg-bg" data-topbar>
+                <TopBar view={view} compact={window.innerWidth < 820} />
+              </div>
+            )}
+            <div className="mx-auto w-full max-w-3xl space-y-5 p-4 sm:p-6">
+              <div>
+                <h1 className="text-xl font-bold">Panels gallery</h1>
+                <p className="mt-1 text-sm text-muted">
+                  Fixture data, no server. Host actions show a “Not connected” toast instead of reaching a server.
+                </p>
+              </div>
+
+              <Group title="Viewer and data">
+                <Chip on={opts.viewer === 'host'} onClick={() => set({ viewer: 'host' })}>
+                  Host (Alice)
+                </Chip>
+                <Chip on={opts.viewer === 'guest'} onClick={() => set({ viewer: 'guest' })}>
+                  Guest (Bob)
+                </Chip>
+                <Chip on={opts.chipValue} onClick={() => set({ chipValue: !opts.chipValue })}>
+                  Chip value $0.01
+                </Chip>
+                <Chip on={opts.empty} onClick={() => set({ empty: !opts.empty })}>
+                  Empty room
+                </Chip>
+                <Chip on={!opts.extras} onClick={() => set({ extras: !opts.extras })}>
+                  Stats and hands off
+                </Chip>
+                {(['everyone', 'seated', 'off'] as const).map((m) => (
+                  <Chip key={m} on={opts.chatMode === m} onClick={() => set({ chatMode: m })}>
+                    Chat: {m}
+                  </Chip>
+                ))}
+                <Chip on={!opts.whispers} onClick={() => set({ whispers: !opts.whispers })}>
+                  Whispers off
+                </Chip>
+              </Group>
+
+              <Group title="Game in play">
+                {GAMES.map((g) => (
+                  <Chip key={g.id} on={opts.game === g.id} onClick={() => set({ game: g.id })}>
+                    {g.label}
+                  </Chip>
+                ))}
+              </Group>
+
+              <Group title="Side panel">
+                {(['chat', 'players', 'ledger', 'stats', 'hands'] as const).map((t) => (
+                  <Chip key={t} on={panelOpen && panelTab === t} onClick={() => useUI.getState().openPanel(t)}>
+                    {t}
+                  </Chip>
+                ))}
+                <Chip on={!panelOpen} onClick={() => useUI.getState().closePanel()}>
+                  closed
+                </Chip>
+              </Group>
+
+              <Group title="Simulate">
+                <Chip onClick={() => addChat(false)}>Incoming chat</Chip>
+                <Chip onClick={() => addChat(true)}>Own chat</Chip>
+                <Chip onClick={() => addWhisper()}>Incoming whisper</Chip>
+                <Chip onClick={() => useUI.getState().focusPlayer('p-frank')}>Click seat (Franklin)</Chip>
+                <Chip onClick={() => useUI.getState().focusPlayer('bot-1')}>Click seat (bot)</Chip>
+                <Chip onClick={() => useRoom.getState().toast('Example toast', 'success')}>Toast</Chip>
+              </Group>
+
+              <Group title="Dialogs">
+                <Chip on={modal === 'settings'} onClick={() => useUI.getState().openModal('settings')}>
+                  Game settings
+                </Chip>
+                <Chip on={modal === 'prefs'} onClick={() => useUI.getState().openModal('prefs')}>
+                  Preferences
+                </Chip>
+                <Chip onClick={() => useUI.getState().openReplay(3)}>Replay #3 (simple)</Chip>
+                <Chip onClick={() => useUI.getState().openReplay(7)}>Replay #7 (side pots)</Chip>
+                <Chip onClick={() => useUI.getState().openReplay(8)}>Replay #8 (run twice)</Chip>
+                <Chip onClick={() => useUI.getState().openReplay(9)}>Replay #9 (Irish)</Chip>
+                <Chip onClick={() => useUI.getState().openReplay(10)}>Replay #10 (Double Board)</Chip>
+                <Chip onClick={() => useUI.getState().openReplay(11)}>Replay #11 (Red River)</Chip>
+                <Chip onClick={() => useUI.getState().openReplay(12)}>Replay #12 (Hollywood)</Chip>
+                <Chip onClick={() => useUI.getState().openReplay(99)}>Replay #99 (not loaded)</Chip>
+              </Group>
+
+              <Group title="Pages">
+                <Chip onClick={() => set({ home: true })}>Home page</Chip>
+              </Group>
             </div>
-
-            <Group title="Viewer and data">
-              <Chip on={opts.viewer === 'host'} onClick={() => set({ viewer: 'host' })}>
-                Host (Alice)
-              </Chip>
-              <Chip on={opts.viewer === 'guest'} onClick={() => set({ viewer: 'guest' })}>
-                Guest (Bob)
-              </Chip>
-              <Chip on={opts.chipValue} onClick={() => set({ chipValue: !opts.chipValue })}>
-                Chip value $0.01
-              </Chip>
-              <Chip on={opts.empty} onClick={() => set({ empty: !opts.empty })}>
-                Empty room
-              </Chip>
-              <Chip on={!opts.extras} onClick={() => set({ extras: !opts.extras })}>
-                Stats and hands off
-              </Chip>
-              {(['everyone', 'seated', 'off'] as const).map((m) => (
-                <Chip key={m} on={opts.chatMode === m} onClick={() => set({ chatMode: m })}>
-                  Chat: {m}
-                </Chip>
-              ))}
-              <Chip on={!opts.whispers} onClick={() => set({ whispers: !opts.whispers })}>
-                Whispers off
-              </Chip>
-            </Group>
-
-            <Group title="Side panel">
-              {(['chat', 'players', 'ledger', 'stats', 'hands'] as const).map((t) => (
-                <Chip key={t} on={panelOpen && panelTab === t} onClick={() => useUI.getState().openPanel(t)}>
-                  {t}
-                </Chip>
-              ))}
-              <Chip on={!panelOpen} onClick={() => useUI.getState().closePanel()}>
-                closed
-              </Chip>
-            </Group>
-
-            <Group title="Simulate">
-              <Chip onClick={() => addChat(false)}>Incoming chat</Chip>
-              <Chip onClick={() => addChat(true)}>Own chat</Chip>
-              <Chip onClick={() => addWhisper()}>Incoming whisper</Chip>
-              <Chip onClick={() => useUI.getState().focusPlayer('p-frank')}>Click seat (Franklin)</Chip>
-              <Chip onClick={() => useUI.getState().focusPlayer('bot-1')}>Click seat (bot)</Chip>
-              <Chip onClick={() => useRoom.getState().toast('Example toast', 'success')}>Toast</Chip>
-            </Group>
-
-            <Group title="Dialogs">
-              <Chip on={modal === 'settings'} onClick={() => useUI.getState().openModal('settings')}>
-                Game settings
-              </Chip>
-              <Chip on={modal === 'prefs'} onClick={() => useUI.getState().openModal('prefs')}>
-                Preferences
-              </Chip>
-              <Chip onClick={() => useUI.getState().openReplay(3)}>Replay #3 (simple)</Chip>
-              <Chip onClick={() => useUI.getState().openReplay(7)}>Replay #7 (side pots)</Chip>
-              <Chip onClick={() => useUI.getState().openReplay(8)}>Replay #8 (run twice)</Chip>
-              <Chip onClick={() => useUI.getState().openReplay(99)}>Replay #99 (not loaded)</Chip>
-            </Group>
-
-            <Group title="Pages">
-              <Chip onClick={() => set({ home: true })}>Home page</Chip>
-            </Group>
-          </div>
+          </>
         )}
       </main>
       <SidePanel />

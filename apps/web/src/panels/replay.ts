@@ -1,4 +1,5 @@
-import type { Card, HandRecord, HandRecordAction } from '@pwf/shared';
+import { VARIANTS, boardSizeAt, streetName, variantRules } from '@pwf/shared';
+import type { Card, HandRecord, HandRecordAction, VariantRules } from '@pwf/shared';
 
 export type ReplayStreet = HandRecordAction['street'] | 'start' | 'result';
 
@@ -14,7 +15,14 @@ export interface ReplaySeat {
   allIn: boolean;
   shown: boolean;
   mucked: boolean;
-  cards: [Card | null, Card | null] | null;
+  /**
+   * The hole cards held at this point (null = face down), or null when they
+   * were never seen; `held` says how many there are then.
+   */
+  cards: (Card | null)[] | null;
+  held: number;
+  /** The viewer's own cards thrown away or traded in so far. */
+  discarded: Card[];
   /** The player's latest action in this betting round. */
   last: HandRecordAction | null;
 }
@@ -31,32 +39,51 @@ export interface ReplayFrame {
   final: boolean;
 }
 
-const BOARD_AT: Record<HandRecordAction['street'], number> = { preflop: 0, flop: 3, turn: 4, river: 5, showdown: 5 };
-
 const BET_TYPES = new Set<HandRecordAction['type']>(['sb', 'bb', 'bet', 'raise', 'call']);
+
+/** The game a record was played as. Records from before variants existed are Hold'em. */
+export function recordRules(record: HandRecord): VariantRules {
+  return variantRules(record.variant);
+}
 
 /**
  * Rebuild every intermediate table state of a hand from its starting stacks and
  * action list. Frame 0 is the deal, then one frame per action, then a final
  * frame with end stacks and the full board(s).
+ *
+ * The record keeps the cards each player ended with. Before a discard the
+ * player also held the cards they threw away (known only for the viewer, face
+ * down for everyone else); before a trade-in the viewer held their old cards.
  */
 export function buildFrames(record: HandRecord): ReplayFrame[] {
+  const rules = recordRules(record);
+  const thrown = rules.discard?.count ?? 0;
+  const ends = new Map(record.players.map((p) => [p.seat, p]));
   const seats: ReplaySeat[] = [...record.players]
     .sort((a, b) => a.seat - b.seat)
-    .map((p) => ({
-      seat: p.seat,
-      playerId: p.playerId,
-      name: p.name,
-      startStack: p.startStack,
-      stack: p.startStack,
-      bet: 0,
-      folded: false,
-      allIn: false,
-      shown: false,
-      mucked: false,
-      cards: p.cards,
-      last: null,
-    }));
+    .map((p) => {
+      // Records kept before discards existed have no `discarded`.
+      const discarded = p.discarded ?? [];
+      let cards = p.cards;
+      if (rules.redraw && discarded.length > 0) cards = discarded;
+      else if (thrown > 0 && cards) cards = [...cards, ...(discarded.length > 0 ? discarded : Array<null>(thrown).fill(null))];
+      return {
+        seat: p.seat,
+        playerId: p.playerId,
+        name: p.name,
+        startStack: p.startStack,
+        stack: p.startStack,
+        bet: 0,
+        folded: false,
+        allIn: false,
+        shown: false,
+        mucked: false,
+        cards,
+        held: rules.holeCards,
+        discarded: [],
+        last: null,
+      };
+    });
   const bySeat = new Map(seats.map((s) => [s.seat, s]));
   const fullBoards = record.boards.length > 0 ? record.boards : [[]];
   let pot = 0;
@@ -95,13 +122,23 @@ export function buildFrames(record: HandRecord): ReplayFrame[] {
     if (a.street !== street) {
       collect();
       street = a.street;
-      boardCount = Math.max(boardCount, BOARD_AT[a.street]);
+      boardCount = Math.max(boardCount, a.street === 'showdown' ? 5 : boardSizeAt(a.street));
     }
     const s = bySeat.get(a.seat);
     if (s) {
-      if (a.type === 'ante') {
+      const end = ends.get(a.seat);
+      if (a.type === 'ante' || a.type === 'redraw') {
+        // Antes and trade-in fees go straight into the pot.
         s.stack -= a.amount;
         pot += a.amount;
+        if (a.type === 'redraw' && end) {
+          s.cards = end.cards;
+          s.discarded = end.discarded ?? [];
+        }
+      } else if (a.type === 'discard') {
+        s.held = rules.holeCards - thrown;
+        s.cards = end?.cards ?? null;
+        s.discarded = end?.discarded ?? [];
       } else if (BET_TYPES.has(a.type)) {
         s.stack -= a.amount;
         s.bet = Math.max(a.to, s.bet + a.amount);
@@ -133,8 +170,9 @@ export function wentAllIn(a: HandRecordAction): boolean {
   return a.allIn && BET_TYPES.has(a.type);
 }
 
-export function describeAction(a: HandRecordAction, fmt: (n: number) => string): string {
-  let text: string;
+/** e.g. "raises to 600 (all-in)". `rules` says how many cards a discard or an exposed card involves. */
+export function describeAction(a: HandRecordAction, fmt: (n: number) => string, rules: VariantRules = VARIANTS.holdem): string {
+  let text = '';
   switch (a.type) {
     case 'ante':
       text = `posts ante ${fmt(a.amount)}`;
@@ -166,21 +204,36 @@ export function describeAction(a: HandRecordAction, fmt: (n: number) => string):
     case 'muck':
       text = 'mucks';
       break;
+    case 'discard': {
+      const n = rules.discard?.count ?? 1;
+      text = `throws ${n === 1 ? 'a card' : `${n} cards`} away`;
+      break;
+    }
+    case 'expose':
+      text = rules.expose > 1 ? `turns ${rules.expose} cards face up` : 'turns a card face up';
+      break;
+    case 'redraw':
+      text = a.amount > 0 ? `trades in for ${fmt(a.amount)}` : 'trades in';
+      break;
   }
   if (wentAllIn(a)) text += ' (all-in)';
   if (a.auto) text += ' · auto';
   return text;
 }
 
-export const STREET_LABEL: Record<ReplayStreet, string> = {
-  start: 'Deal',
-  preflop: 'Preflop',
-  flop: 'Flop',
-  turn: 'Turn',
-  river: 'River',
-  showdown: 'Showdown',
-  result: 'Result',
-};
+export function streetLabel(street: ReplayStreet): string {
+  if (street === 'start') return 'Deal';
+  if (street === 'showdown') return 'Showdown';
+  if (street === 'result') return 'Result';
+  return streetName(street);
+}
+
+/** The community cards that came out with `street`, per board: the flop's three, then one at a time. */
+export function streetCards(boards: Card[][], street: ReplayStreet): Card[][] {
+  if (street === 'start' || street === 'showdown' || street === 'result' || street === 'preflop') return [];
+  const size = boardSizeAt(street);
+  return boards.map((b) => b.slice(street === 'flop' ? 0 : size - 1, size)).filter((c) => c.length > 0);
+}
 
 /** Pot names as players say them: main pot, side pot 1, side pot 2 … */
 export function potName(potIndex: number, potCount: number): string {

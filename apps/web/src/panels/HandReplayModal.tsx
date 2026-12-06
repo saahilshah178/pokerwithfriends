@@ -1,17 +1,18 @@
-import type { Card, HandRecord, PotResult } from '@pwf/shared';
+import type { HandRecord, PotResult, VariantRules } from '@pwf/shared';
 import clsx from 'clsx';
-import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Loader2, Pause, Play, Rabbit, Trophy } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Loader2, Pause, Play, Rabbit, Trophy } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Modal } from '../components/Modal';
 import { PlayingCard } from '../components/PlayingCard';
+import { VariantRulesCard } from '../components/VariantRules';
 import { formatChips, formatSigned } from '../lib/format';
 import { usePrefs } from '../store/prefs';
 import { useRoom } from '../store/room';
 import { useUI } from '../store/ui';
 import './panels.css';
-import { STREET_LABEL, buildFrames, describeAction, potName, wentAllIn } from './replay';
-import type { ReplayFrame, ReplaySeat } from './replay';
+import { buildFrames, describeAction, potName, recordRules, streetCards, streetLabel, wentAllIn } from './replay';
+import type { ReplayFrame, ReplaySeat, ReplayStreet } from './replay';
 import { sendQuietly, timeOfDay } from './ui';
 
 /** Step-through replay of useUI().replayHand. Rendered by RoomPage while useUI().modal === 'replay'. */
@@ -38,8 +39,13 @@ export function HandReplayModal() {
 
   if (!historyOn) return null;
 
+  const game = record ? recordRules(record) : null;
   return (
-    <Modal title={n !== null ? `Hand #${n}` : 'Hand replay'} onClose={closeModal} size="xl">
+    <Modal
+      title={n === null ? 'Hand replay' : game && game.id !== 'holdem' ? `Hand #${n} · ${game.name}` : `Hand #${n}`}
+      onClose={closeModal}
+      size="xl"
+    >
       {record ? (
         <Replay key={record.n} record={record} />
       ) : (
@@ -121,22 +127,27 @@ function Replay({ record }: { record: HandRecord }) {
   };
 
   const acting = frame.actionIndex !== null ? record.actions[frame.actionIndex]?.seat : undefined;
-  const twice = record.boards.length > 1;
+  const rules = recordRules(record);
+  // Two boards are a run twice unless the game deals two boards anyway.
+  const twice = record.boards.length > 1 && rules.boards === 1;
 
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_260px]">
       <div className="min-w-0">
-        <p className="mb-3 text-xs text-muted">
-          Blinds {formatChips(record.sb)}/{formatChips(record.bb)}
-          {record.ante > 0 && `, ante ${formatChips(record.ante)}`} · Level {record.level} · {timeOfDay(record.startedAt)}
-          {twice && <span className="ml-2 pill py-0 text-[10.5px] text-gold">Run twice</span>}
-        </p>
+        <div className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+          <span>
+            Blinds {formatChips(record.sb)}/{formatChips(record.bb)}
+            {record.ante > 0 && `, ante ${formatChips(record.ante)}`} · Level {record.level} · {timeOfDay(record.startedAt)}
+          </span>
+          {twice && <span className="pill py-0 text-[10.5px] text-gold">Run twice</span>}
+          {rules.id !== 'holdem' && <GameRules rules={rules} />}
+        </div>
 
         <Board record={record} frame={frame} />
 
         <ul className="mt-3 divide-y divide-line/60 overflow-hidden rounded-xl border border-line">
           {frame.seats.map((s) => (
-            <SeatRow key={s.seat} s={s} record={record} frame={frame} acting={acting === s.seat} />
+            <SeatRow key={s.seat} s={s} record={record} rules={rules} frame={frame} acting={acting === s.seat} />
           ))}
         </ul>
 
@@ -144,7 +155,7 @@ function Replay({ record }: { record: HandRecord }) {
           index={index}
           last={last}
           playing={playing}
-          label={frame.final ? 'Result' : STREET_LABEL[frame.street]}
+          label={frame.final ? 'Result' : streetLabel(frame.street)}
           onGo={go}
           onToggle={togglePlay}
         />
@@ -169,7 +180,7 @@ function Replay({ record }: { record: HandRecord }) {
                   <span className="min-w-0 leading-snug">
                     <span className="font-medium text-ink">{name}</span>{' '}
                     <span className={clsx(a.type === 'fold' ? 'text-faint' : 'text-muted', wentAllIn(a) && 'text-warn')}>
-                      {describeAction(a, formatChips)}
+                      {describeAction(a, formatChips, rules)}
                     </span>
                   </span>
                 </ActionItem>
@@ -187,20 +198,37 @@ function Replay({ record }: { record: HandRecord }) {
   );
 }
 
-function StreetHeader({ record, street }: { record: HandRecord; street: string }) {
-  const board = record.boards[0] ?? [];
-  const cards: Card[] =
-    street === 'flop' ? board.slice(0, 3) : street === 'turn' ? board.slice(3, 4) : street === 'river' ? board.slice(4, 5) : [];
+/** A short "How X is played" toggle with the rules of the hand's game. */
+function GameRules({ rules }: { rules: VariantRules }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        className="pill py-0 text-[10.5px] text-ink hover:bg-surface-3"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        {rules.name}
+        <ChevronDown size={12} className={clsx('transition-transform', open && 'rotate-180')} />
+      </button>
+      {open && <VariantRulesCard id={rules.id} className="w-full rounded-lg border border-line bg-bg/40 p-3" />}
+    </>
+  );
+}
+
+function StreetHeader({ record, street }: { record: HandRecord; street: ReplayStreet }) {
+  const boards = streetCards(record.boards, street);
   return (
     <li className="mt-1 flex items-center gap-2 border-t border-line/60 px-3 pb-1 pt-2 text-[10.5px] font-semibold uppercase tracking-wider text-faint first:mt-0 first:border-t-0">
-      {STREET_LABEL[street as keyof typeof STREET_LABEL] ?? street}
-      {cards.length > 0 && (
-        <span className="flex gap-0.5 normal-case tracking-normal">
+      {streetLabel(street)}
+      {boards.map((cards, b) => (
+        <span key={b} className={clsx('flex gap-0.5 normal-case tracking-normal', b > 0 && 'border-l border-line pl-1.5')}>
           {cards.map((c) => (
             <PlayingCard key={c} card={c} size="xs" className="!h-[24px] !w-[17px]" />
           ))}
         </span>
-      )}
+      ))}
     </li>
   );
 }
@@ -227,6 +255,8 @@ function Board({ record, frame }: { record: HandRecord; frame: ReplayFrame }) {
   const bets = frame.seats.reduce((sum, s) => sum + s.bet, 0);
   const twice = frame.boards.length > 1;
   const full = record.boards[0]?.length ?? 0;
+  // Five places, more once a Red River hand deals extra cards.
+  const slots = Math.max(5, ...record.boards.map((b) => b.length));
   const winning = (board: number) =>
     new Set(record.results.filter((r) => r.board === board).flatMap((r) => r.winningCards));
   return (
@@ -237,7 +267,7 @@ function Board({ record, frame }: { record: HandRecord; frame: ReplayFrame }) {
           return (
             <div key={b} className="flex items-center gap-1.5">
               {twice && <span className="w-4 text-center text-[10px] font-bold text-white/60">{b + 1}</span>}
-              {Array.from({ length: 5 }, (_, i) => {
+              {Array.from({ length: slots }, (_, i) => {
                 const card = board[i];
                 if (card) {
                   return (
@@ -273,7 +303,19 @@ function Board({ record, frame }: { record: HandRecord; frame: ReplayFrame }) {
   );
 }
 
-function SeatRow({ s, record, frame, acting }: { s: ReplaySeat; record: HandRecord; frame: ReplayFrame; acting: boolean }) {
+function SeatRow({
+  s,
+  record,
+  rules,
+  frame,
+  acting,
+}: {
+  s: ReplaySeat;
+  record: HandRecord;
+  rules: VariantRules;
+  frame: ReplayFrame;
+  acting: boolean;
+}) {
   const marker =
     s.seat === record.buttonSeat ? 'D' : s.seat === record.sbSeat ? 'SB' : s.seat === record.bbSeat ? 'BB' : null;
   const won = frame.final
@@ -315,18 +357,29 @@ function SeatRow({ s, record, frame, acting }: { s: ReplaySeat; record: HandReco
           ) : s.folded ? (
             'Folded'
           ) : s.last ? (
-            <span className={clsx(wentAllIn(s.last) && 'text-warn', acting && 'text-ink')}>{describeAction(s.last, formatChips)}</span>
+            <span className={clsx(wentAllIn(s.last) && 'text-warn', acting && 'text-ink')}>{describeAction(s.last, formatChips, rules)}</span>
           ) : s.allIn ? (
             <span className="text-warn">All-in</span>
           ) : null}
         </p>
       </div>
-      <div className="flex shrink-0 gap-0.5">
+      <div className="flex shrink-0 items-center gap-0.5">
         {s.cards || !(s.folded || s.mucked || frame.final) ? (
           // Cards that were never shown stay face down until the player folds or mucks them.
-          (s.cards ?? [null, null]).map((c, i) => <PlayingCard key={i} card={c} size="xs" dimmed={s.folded} />)
+          (s.cards ?? Array<null>(s.held).fill(null)).map((c, i) => <PlayingCard key={i} card={c} size="xs" dimmed={s.folded} />)
         ) : (
           <span className="text-[11px] italic text-faint">mucked</span>
+        )}
+        {s.discarded.length > 0 && (
+          <span
+            className="ml-1 flex gap-px border-l border-line pl-1.5 opacity-60"
+            title={rules.redraw ? 'Traded in' : 'Thrown away'}
+            aria-label={`${rules.redraw ? 'Traded in' : 'Thrown away'}: ${s.discarded.join(' ')}`}
+          >
+            {s.discarded.map((c) => (
+              <PlayingCard key={c} card={c} size="xs" dimmed className="!h-[24px] !w-[17px]" />
+            ))}
+          </span>
         )}
       </div>
       <div className="w-[76px] shrink-0 text-right">
