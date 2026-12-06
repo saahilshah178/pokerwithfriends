@@ -2,8 +2,9 @@
  * Hand-written RoomView fixtures for the /dev/table gallery. Each is a
  * function so deadlines are fresh (relative to now) every time one is loaded.
  */
-import type { PlayerView, RoomView } from '@pwf/shared';
-import { blinds, bot, cards, hand, hole, inSec, ME, player, room, seatView, you } from './build';
+import type { PlayerView, RoomView, VariantId } from '@pwf/shared';
+import { VARIANTS } from '@pwf/shared';
+import { blinds, bot, cards, down, hand, hole, inSec, ME, player, room, seatView, you } from './build';
 
 export interface Fixture {
   id: string;
@@ -114,7 +115,7 @@ const preflopFacingRaise: Fixture = {
       players: sixMax(),
       you: you({
         seat: 3,
-        legal: { canCheck: false, callAmount: 60, canRaise: true, minRaiseTo: 100, maxRaiseTo: 2140 },
+        legal: { canCheck: false, callAmount: 60, canRaise: true, minRaiseTo: 100, maxRaiseTo: 2140, maxIsAllIn: true },
       }),
       hand: hand({
         n: 12,
@@ -152,7 +153,7 @@ const yourTurnCheck: Fixture = {
       players: sixMax([1450, 1960, 1940, 2100, 2000, 2000]),
       you: you({
         seat: 3,
-        legal: { canCheck: true, callAmount: 0, canRaise: true, minRaiseTo: 20, maxRaiseTo: 2100 },
+        legal: { canCheck: true, callAmount: 0, canRaise: true, minRaiseTo: 20, maxRaiseTo: 2100, maxIsAllIn: true },
       }),
       hand: hand({
         n: 13,
@@ -508,6 +509,430 @@ const wonNoShowdown = (rabbit: boolean): Fixture => ({
     }),
 });
 
+// ───────── Variants ─────────
+
+const omahaTurn: Fixture = {
+  id: 'omaha-turn',
+  label: 'Omaha, pot-limit: your turn on the turn',
+  group: 'Variants',
+  build: () =>
+    room({
+      settings: { maxSeats: 6, variants: ['omaha'], betLimit: 'potLimit' },
+      players: sixMax([1450, 1640, 1940, 1900, 2000, 2000]),
+      you: you({
+        seat: 3,
+        // Pot 640 after calling 120, so the pot-sized raise is to 120 + 640 = 760, well short of all-in.
+        legal: { canCheck: false, callAmount: 120, canRaise: true, minRaiseTo: 240, maxRaiseTo: 760, maxIsAllIn: false },
+      }),
+      hand: hand({
+        n: 41,
+        variant: 'omaha',
+        betLimit: 'potLimit',
+        street: 'turn',
+        boards: [cards('Jh 9h 4c 2s')],
+        buttonSeat: 1,
+        sbSeat: 2,
+        bbSeat: 3,
+        seats: [
+          seatView(0, 'maya', { committed: 100, folded: true, cards: null }),
+          seatView(1, 'jo', { bet: 120, committed: 320, cards: down(4), lastAction: { type: 'bet', amount: 120, allIn: false } }),
+          seatView(2, 'priya', { committed: 20, folded: true, cards: null }),
+          seatView(3, ME, { committed: 200, cards: hole('Ad Kh Td 8s'), handDesc: 'High Card, Ace' }),
+          seatView(4, 'b1', { committed: 200, cards: down(4), lastAction: { type: 'check', amount: 0, allIn: false } }),
+          seatView(5, 'alex', { committed: 0, folded: true, cards: null }),
+        ],
+        pots: [{ amount: 400, eligible: [1, 3, 4] }],
+        totalPot: 520,
+        toAct: 3,
+        seq: 22,
+        actionDeadline: inSec(24),
+        actionTotalMs: 30_000,
+        currentBet: 120,
+        minRaiseTo: 240,
+      }),
+    }),
+};
+
+const omahaShowdown: Fixture = {
+  id: 'omaha-showdown',
+  label: 'Omaha showdown (four cards each)',
+  group: 'Variants',
+  build: () =>
+    room({
+      settings: { maxSeats: 6, variants: ['omaha'], autoMuck: false },
+      players: sixMax([1450, 2900, 1940, 1100, 2000, 2000]),
+      you: you({ seat: 3 }),
+      nextHandAt: inSec(5),
+      hand: hand({
+        n: 42,
+        variant: 'omaha',
+        stage: 'complete',
+        street: 'river',
+        boards: [cards('Jh 9h 4c 2s 7h')],
+        buttonSeat: 1,
+        sbSeat: 2,
+        bbSeat: 3,
+        seats: [
+          seatView(1, 'jo', { committed: 900, cards: hole('Qh 3h Kc Kd'), handDesc: 'Flush, Queen high', won: 1820 }),
+          seatView(2, 'priya', { committed: 20, folded: true, cards: null }),
+          seatView(3, ME, { committed: 900, cards: hole('Ad Kh Td 8s'), handDesc: 'Straight, Jack high' }),
+          seatView(4, 'b1', { committed: 200, folded: true, cards: null }),
+        ],
+        pots: [{ amount: 2020, eligible: [1, 3] }],
+        totalPot: 2020,
+        seq: 60,
+        results: [
+          {
+            potIndex: 0,
+            board: 0,
+            amount: 2020,
+            winners: [{ seat: 1, amount: 2020 }],
+            handDesc: 'Flush, Queen high',
+            winningCards: cards('Qh 3h Jh 9h 7h'),
+          },
+        ],
+      }),
+    }),
+};
+
+const omahaShowCards: Fixture = {
+  id: 'omaha-show',
+  label: 'Omaha, won without showdown: show cards',
+  group: 'Variants',
+  build: () =>
+    room({
+      settings: { maxSeats: 6, variants: ['omaha'], rabbitHunt: true },
+      players: sixMax([1450, 1900, 1940, 2440, 2000, 2000]),
+      you: you({ seat: 3, canShow: true, canRabbit: true, shownCards: [false, true, false, false] }),
+      nextHandAt: inSec(6),
+      hand: hand({
+        n: 43,
+        variant: 'omaha',
+        stage: 'complete',
+        street: 'flop',
+        boards: [cards('Qs 7h 2d')],
+        buttonSeat: 2,
+        sbSeat: 3,
+        bbSeat: 4,
+        seats: [
+          seatView(0, 'maya', { committed: 60, folded: true, cards: null }),
+          seatView(3, ME, { committed: 160, cards: hole('9s Qd 9d 4c'), won: 340, lastAction: { type: 'bet', amount: 100, allIn: false } }),
+          seatView(4, 'b1', { committed: 60, folded: true, cards: null }),
+        ],
+        pots: [{ amount: 340, eligible: [3] }],
+        totalPot: 340,
+        seq: 90,
+        results: [{ potIndex: 0, board: 0, amount: 340, winners: [{ seat: 3, amount: 340 }], handDesc: null, winningCards: [] }],
+      }),
+    }),
+};
+
+const bigOPreflop: Fixture = {
+  id: 'bigo-preflop',
+  label: 'Big O: five hole cards, pre-actions',
+  group: 'Variants',
+  build: () =>
+    room({
+      settings: { maxSeats: 6, variants: ['bigO'], betLimit: 'potLimit' },
+      players: sixMax(),
+      you: you({ seat: 3 }),
+      variant: { next: 'bigO', handsLeft: 4 },
+      hand: hand({
+        n: 44,
+        variant: 'bigO',
+        betLimit: 'potLimit',
+        street: 'preflop',
+        buttonSeat: 5,
+        sbSeat: 0,
+        bbSeat: 1,
+        seats: [
+          seatView(0, 'maya', { bet: 10, committed: 10, cards: down(5), lastAction: { type: 'sb', amount: 10, allIn: false } }),
+          seatView(1, 'jo', { bet: 20, committed: 20, cards: down(5), lastAction: { type: 'bb', amount: 20, allIn: false } }),
+          seatView(2, 'priya', { bet: 70, committed: 70, cards: down(5), lastAction: { type: 'raise', amount: 70, allIn: false } }),
+          seatView(3, ME, { cards: hole('As Ks Qd Jd 5c') }),
+          seatView(4, 'b1', { cards: down(5) }),
+          seatView(5, 'alex', { cards: down(5) }),
+        ],
+        totalPot: 100,
+        toAct: 4,
+        seq: 5,
+        actionDeadline: inSec(20),
+        actionTotalMs: 30_000,
+        currentBet: 70,
+        minRaiseTo: 120,
+      }),
+    }),
+};
+
+/** A choice step after the flop (or before it) with you, Maya and the bot still in. */
+function choiceFixture(o: {
+  id: string;
+  label: string;
+  variant: 'crazyPineapple' | 'irish' | 'faceUp' | 'hollywood' | 'pineapple';
+  kind: 'discard' | 'expose' | 'redraw';
+  count: number;
+  cost?: number;
+  mine: string;
+  dealt: number;
+  /** You have already decided. */
+  done: boolean;
+  preflop?: boolean;
+}): Fixture {
+  return {
+    id: o.id,
+    label: o.label,
+    group: 'Choices',
+    build: () => {
+      // Before the flop everyone is still in; after it, Maya, the bot and you.
+      const inHand = o.preflop ? [0, 1, 2, 3, 4, 5] : [0, 3, 4];
+      const pending = inHand.filter((seat) => !(o.done && seat === 3));
+      return room({
+        settings: { maxSeats: 6, variants: [o.variant] },
+        players: sixMax([1450, 1840, 1940, 1900, 2000, 2000]),
+        you: you({ seat: 3, mustChoose: o.done ? null : { kind: o.kind, count: o.count, cost: o.cost ?? 0 } }),
+        hand: hand({
+          n: 50,
+          variant: o.variant,
+          stage: 'choice',
+          street: o.preflop ? 'preflop' : 'flop',
+          boards: [o.preflop ? [] : cards('Kh 8d 3c')],
+          buttonSeat: 2,
+          sbSeat: 3,
+          bbSeat: 4,
+          seats: [0, 1, 2, 3, 4, 5].map((seat) => {
+            const id = ['maya', 'jo', 'priya', ME, 'b1', 'alex'][seat]!;
+            const blind = o.preflop && seat === 3 ? 10 : o.preflop && seat === 4 ? 20 : 0;
+            if (!inHand.includes(seat)) return seatView(seat, id, { committed: 40, folded: true, cards: null });
+            return seatView(seat, id, {
+              committed: o.preflop ? blind : 100,
+              bet: blind,
+              cards: seat === 3 ? hole(o.mine) : down(o.dealt),
+              lastAction: blind ? { type: seat === 3 ? 'sb' : 'bb', amount: blind, allIn: false } : null,
+            });
+          }),
+          pots: o.preflop ? [] : [{ amount: 340, eligible: inHand }],
+          totalPot: o.preflop ? 30 : 340,
+          seq: 30,
+          currentBet: o.preflop ? 20 : 0,
+          choice: { kind: o.kind, count: o.count, cost: o.cost ?? 0, pending, deadline: inSec(14), totalMs: 20_000 },
+        }),
+      });
+    },
+  };
+}
+
+const crazyPineappleChoice = choiceFixture({
+  id: 'choice-crazy-pineapple',
+  label: 'Crazy Pineapple: discard one (you choose)',
+  variant: 'crazyPineapple',
+  kind: 'discard',
+  count: 1,
+  mine: 'Kd Qs 8h',
+  dealt: 3,
+  done: false,
+});
+const irishChoice = choiceFixture({
+  id: 'choice-irish',
+  label: 'Irish: discard two (you choose)',
+  variant: 'irish',
+  kind: 'discard',
+  count: 2,
+  mine: 'Ac Kc 8s 3d',
+  dealt: 4,
+  done: false,
+});
+const irishChoiceDone = choiceFixture({
+  id: 'choice-irish-done',
+  label: 'Irish: you discarded, two still deciding',
+  variant: 'irish',
+  kind: 'discard',
+  count: 2,
+  mine: 'Ac Kc 8s 3d',
+  dealt: 4,
+  done: true,
+});
+const faceUpChoice = choiceFixture({
+  id: 'choice-face-up',
+  label: 'Face-Up: pick the card to show',
+  variant: 'faceUp',
+  kind: 'expose',
+  count: 1,
+  mine: 'Qc 7d',
+  dealt: 2,
+  done: false,
+  preflop: true,
+});
+const hollywoodChoice = choiceFixture({
+  id: 'choice-hollywood',
+  label: 'Hollywood: keep or trade in (costs 20)',
+  variant: 'hollywood',
+  kind: 'redraw',
+  count: 0,
+  cost: 20,
+  mine: '9c 4h',
+  dealt: 2,
+  done: false,
+  preflop: true,
+});
+
+const faceUpFlop: Fixture = {
+  id: 'face-up-flop',
+  label: "Face-Up Hold'em on the flop: exposed cards",
+  group: 'Variants',
+  build: () =>
+    room({
+      settings: { maxSeats: 6, variants: ['faceUp'] },
+      players: sixMax([1450, 1840, 1940, 1900, 2000, 2000]),
+      you: you({ seat: 3, shownCards: [false, true] }),
+      hand: hand({
+        n: 51,
+        variant: 'faceUp',
+        street: 'flop',
+        boards: [cards('Kh 8d 3c')],
+        buttonSeat: 2,
+        sbSeat: 3,
+        bbSeat: 4,
+        seats: [
+          seatView(0, 'maya', { committed: 100, bet: 80, cards: hole('- Ks'), lastAction: { type: 'bet', amount: 80, allIn: false } }),
+          seatView(1, 'jo', { committed: 40, folded: true, cards: hole('Jd -'), lastAction: { type: 'fold', amount: 0, allIn: false } }),
+          seatView(2, 'priya', { committed: 0, folded: true, cards: null }),
+          seatView(3, ME, { committed: 100, cards: hole('Qc 7d'), handDesc: 'High Card, King' }),
+          seatView(4, 'b1', { committed: 100, cards: hole('8s -') }),
+          seatView(5, 'alex', { committed: 100, cards: hole('- Ad') }),
+        ],
+        pots: [{ amount: 440, eligible: [0, 3, 4, 5] }],
+        totalPot: 520,
+        toAct: 4,
+        seq: 34,
+        actionDeadline: inSec(18),
+        actionTotalMs: 30_000,
+        currentBet: 80,
+        minRaiseTo: 160,
+      }),
+    }),
+};
+
+const redRiver = (complete: boolean): Fixture => ({
+  id: complete ? 'red-river-8' : 'red-river-6',
+  label: complete ? 'Red River: eight-card board at showdown' : 'Red River: first red river, your turn',
+  group: 'Variants',
+  build: () =>
+    room({
+      settings: { maxSeats: 6, variants: ['redRiver'], autoMuck: false },
+      players: sixMax([1450, 1640, 1940, 1700, 2000, 2000]),
+      you: you({
+        seat: 3,
+        legal: complete ? null : { canCheck: true, callAmount: 0, canRaise: true, minRaiseTo: 20, maxRaiseTo: 1700, maxIsAllIn: true },
+      }),
+      nextHandAt: complete ? inSec(5) : null,
+      hand: hand({
+        n: 52,
+        variant: 'redRiver',
+        stage: complete ? 'complete' : 'betting',
+        street: complete ? 'red3' : 'red1',
+        boards: [complete ? cards('Qs 9c 4h 2d 7h Jd 5h Tc') : cards('Qs 9c 4h 2d 7h Jd')],
+        buttonSeat: 1,
+        sbSeat: 2,
+        bbSeat: 3,
+        seats: [
+          seatView(1, 'jo', {
+            committed: 600,
+            cards: complete ? hole('Kc Ks') : down(2),
+            handDesc: complete ? 'Straight, King high' : null,
+            won: complete ? 1220 : 0,
+            lastAction: complete ? null : { type: 'check', amount: 0, allIn: false },
+          }),
+          seatView(2, 'priya', { committed: 20, folded: true, cards: null }),
+          seatView(3, ME, { committed: 600, cards: hole('Qh Qd'), handDesc: 'Three of a Kind, Queens' }),
+        ],
+        pots: [{ amount: 1220, eligible: [1, 3] }],
+        totalPot: 1220,
+        toAct: complete ? null : 3,
+        seq: 70,
+        actionDeadline: complete ? null : inSec(25),
+        actionTotalMs: complete ? null : 30_000,
+        results: complete
+          ? [{ potIndex: 0, board: 0, amount: 1220, winners: [{ seat: 1, amount: 1220 }], handDesc: 'Straight, King high', winningCards: cards('Kc Qs Jd Tc 9c') }]
+          : null,
+      }),
+    }),
+});
+
+const doubleBoard = (complete: boolean): Fixture => ({
+  id: complete ? 'double-board-showdown' : 'double-board-flop',
+  label: complete ? 'Double Board: showdown, each board to a different player' : 'Double Board: two flops, your turn',
+  group: 'Variants',
+  build: () =>
+    room({
+      settings: { maxSeats: 6, variants: ['doubleBoard'], autoMuck: false },
+      players: sixMax([1450, 2240, 1940, 2160, 2000, 2000]),
+      you: you({
+        seat: 3,
+        legal: complete ? null : { canCheck: false, callAmount: 100, canRaise: true, minRaiseTo: 200, maxRaiseTo: 1900, maxIsAllIn: true },
+      }),
+      nextHandAt: complete ? inSec(5) : null,
+      hand: hand({
+        n: 53,
+        variant: 'doubleBoard',
+        stage: complete ? 'complete' : 'betting',
+        street: complete ? 'river' : 'flop',
+        boards: complete ? [cards('Ks 8h 3c 2d 9s'), cards('Ah Th 5h Jc 4d')] : [cards('Ks 8h 3c'), cards('Ah Th 5h')],
+        buttonSeat: 1,
+        sbSeat: 2,
+        bbSeat: 3,
+        seats: [
+          seatView(1, 'jo', {
+            committed: complete ? 500 : 200,
+            bet: complete ? 0 : 100,
+            cards: complete ? hole('Kd Kc') : down(2),
+            handDesc: complete ? 'Three of a Kind, Kings · Pair of Kings' : null,
+            won: complete ? 510 : 0,
+            lastAction: complete ? null : { type: 'bet', amount: 100, allIn: false },
+          }),
+          seatView(2, 'priya', { committed: 20, folded: true, cards: null }),
+          seatView(3, ME, {
+            committed: complete ? 500 : 100,
+            cards: hole('Qh 9h'),
+            handDesc: complete ? 'Pair of Nines · Flush, Ace high' : 'High Card, King · Flush, Ace high',
+            won: complete ? 510 : 0,
+          }),
+        ],
+        pots: [{ amount: complete ? 1020 : 320, eligible: [1, 3] }],
+        totalPot: complete ? 1020 : 420,
+        toAct: complete ? null : 3,
+        seq: 80,
+        actionDeadline: complete ? null : inSec(21),
+        actionTotalMs: complete ? null : 30_000,
+        currentBet: complete ? 0 : 100,
+        results: complete
+          ? [
+              { potIndex: 0, board: 0, amount: 510, winners: [{ seat: 1, amount: 510 }], handDesc: 'Three of a Kind, Kings', winningCards: cards('Kd Kc Ks 9s 8h') },
+              { potIndex: 0, board: 1, amount: 510, winners: [{ seat: 3, amount: 510 }], handDesc: 'Flush, Ace high', winningCards: cards('Ah Qh Th 9h 5h') },
+            ]
+          : null,
+      }),
+    }),
+});
+
+const shortDeck: Fixture = {
+  id: 'short-deck',
+  label: 'Short Deck: turn, your turn',
+  group: 'Variants',
+  build: () => {
+    const v = yourTurnCheck.build();
+    v.settings = { ...v.settings, variants: ['shortDeck'] };
+    v.variant = { next: 'shortDeck', handsLeft: null };
+    v.hand = {
+      ...v.hand!,
+      variant: 'shortDeck',
+      street: 'turn',
+      boards: [cards('Qs 7h 6d Ac')],
+      seats: v.hand!.seats.map((s) => (s.playerId === ME ? { ...s, cards: hole('Qh Jh'), handDesc: 'Pair of Queens' } : s)),
+    };
+    return v;
+  },
+};
+
 // ───────── States ─────────
 
 const paused: Fixture = {
@@ -723,7 +1148,7 @@ const headsUp: Fixture = {
     room({
       settings: { maxSeats: 2 },
       players: [riley(0, 1990), bot('b1', 'Deep Blue', 1, 1980, 'hard')],
-      you: you({ seat: 0, isHost: true, legal: { canCheck: false, callAmount: 10, canRaise: true, minRaiseTo: 40, maxRaiseTo: 2000 } }),
+      you: you({ seat: 0, isHost: true, legal: { canCheck: false, callAmount: 10, canRaise: true, minRaiseTo: 40, maxRaiseTo: 2000, maxIsAllIn: true } }),
       hand: hand({
         n: 4,
         street: 'preflop',
@@ -760,11 +1185,15 @@ const LONG = [
 
 const STACKS = [98_765_432, 1_234_567, 45_000_000, 12_345_678, 999_999, 250_000_000, 7_654_321, 88_000, 33_333_333, 5_500_000];
 
-function bigTable(seats: number, myTurn: boolean): Fixture {
+/** Your hole cards at the big tables, per game. */
+const BIG_HANDS: Partial<Record<VariantId, string>> = { holdem: 'Js Jc', omaha: 'Js Jc Ah 7d', bigO: 'Js Jc Ah 7d 6d' };
+
+function bigTable(seats: number, myTurn: boolean, variant: VariantId = 'holdem'): Fixture {
+  const game = variant === 'holdem' ? '' : `-${variant}`;
   return {
-    id: `table-${seats}${myTurn ? '-turn' : ''}`,
-    label: `${seats} seats: long names, huge stacks${myTurn ? ', your turn' : ''}`,
-    group: 'Table sizes',
+    id: `table-${seats}${myTurn ? '-turn' : ''}${game}`,
+    label: `${seats} seats: long names, huge stacks${myTurn ? ', your turn' : ''}${game ? ` (${VARIANTS[variant].name})` : ''}`,
+    group: game ? 'Variants' : 'Table sizes',
     build: () => {
       const players = Array.from({ length: seats }, (_, i) => {
         const id = i === 3 ? ME : `p${i}`;
@@ -786,7 +1215,7 @@ function bigTable(seats: number, myTurn: boolean): Fixture {
           committed: 150_000 + bet,
           bet,
           folded,
-          cards: folded ? null : p.id === ME ? hole('Js Jc') : [null, null],
+          cards: folded ? null : p.id === ME ? hole(BIG_HANDS[variant]!) : down(VARIANTS[variant].holeCards),
           handDesc: p.id === ME ? 'Pair of Jacks' : null,
           lastAction: folded
             ? { type: 'fold', amount: 0, allIn: false }
@@ -802,16 +1231,17 @@ function bigTable(seats: number, myTurn: boolean): Fixture {
       const totalBets = handSeats.reduce((a, s) => a + s.bet, 0);
       const meStack = STACKS[3]!;
       return room({
-        settings: { maxSeats: seats, smallBlind: 25_000, bigBlind: bb, startingStack: 10_000_000, ante: 5000 },
+        settings: { maxSeats: seats, smallBlind: 25_000, bigBlind: bb, startingStack: 10_000_000, ante: 5000, variants: [variant] },
         blinds: blinds({ level: 9, sb: 25_000, bb, ante: 5000, next: { sb: 40_000, bb: 80_000, ante: 8000 }, remaining: { unit: 'orbits', value: 1 } }),
         players,
         you: you({
           seat: 3,
           isHost: true,
-          legal: myTurn ? { canCheck: false, callAmount: 1_200_000, canRaise: true, minRaiseTo: 2_000_000, maxRaiseTo: meStack } : null,
+          legal: myTurn ? { canCheck: false, callAmount: 1_200_000, canRaise: true, minRaiseTo: 2_000_000, maxRaiseTo: meStack, maxIsAllIn: true } : null,
         }),
         hand: hand({
           n: 187,
+          variant,
           street: 'flop',
           boards: [cards('Jh 7s 2c')],
           buttonSeat: seats - 1,
@@ -958,7 +1388,7 @@ function heroAt(seats: number, pos: 'bottom' | 'low' | 'high' | 'top', state: He
       return room({
         settings: { maxSeats: seats },
         players,
-        you: you({ seat: mySeat, legal: { canCheck: false, callAmount: 120, canRaise: true, minRaiseTo: 240, maxRaiseTo: 2140 } }),
+        you: you({ seat: mySeat, legal: { canCheck: false, callAmount: 120, canRaise: true, minRaiseTo: 240, maxRaiseTo: 2140, maxIsAllIn: true } }),
         hand: hand({
           n: 31,
           street: 'flop',
@@ -1033,5 +1463,22 @@ export const FIXTURES: Fixture[] = [
   bigTable(6, false),
   bigTable(10, false),
   tenSpectator,
+  omahaTurn,
+  omahaShowdown,
+  omahaShowCards,
+  bigOPreflop,
+  faceUpFlop,
+  redRiver(false),
+  redRiver(true),
+  doubleBoard(false),
+  doubleBoard(true),
+  shortDeck,
+  bigTable(10, false, 'omaha'),
+  bigTable(9, true, 'bigO'),
+  crazyPineappleChoice,
+  irishChoice,
+  irishChoiceDone,
+  faceUpChoice,
+  hollywoodChoice,
   ...heroFixtures,
 ];

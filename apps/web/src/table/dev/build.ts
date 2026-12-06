@@ -18,11 +18,17 @@ export function cards(text: string): Card[] {
   return text.split(/\s+/).filter(Boolean) as Card[];
 }
 
-export function hole(text: string | null): [Card | null, Card | null] {
-  if (text === null) return [null, null];
-  const [a, b] = cards(text);
-  return [a ?? null, b ?? null];
+/** "Ah Kd" → ['Ah', 'Kd']; "Ah -" → ['Ah', null] (a dash is a face-down card); null → `count` face-down cards. */
+export function hole(text: string | null, count = 2): (Card | null)[] {
+  if (text === null) return Array.from({ length: count }, () => null);
+  return text
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((c) => (c === '-' ? null : (c as Card)));
 }
+
+/** Face-down cards, as an opponent's hand looks to you. */
+export const down = (count: number) => hole(null, count);
 
 export function player(id: string, name: string, seat: number | null, stack: number, extra: Partial<PlayerView> = {}): PlayerView {
   return {
@@ -67,6 +73,8 @@ export function seatView(seat: number, playerId: string, extra: Partial<HandSeat
 export function hand(extra: Partial<HandView> & Pick<HandView, 'seats'>): HandView {
   return {
     n: 12,
+    variant: 'holdem',
+    betLimit: 'noLimit',
     stage: 'betting',
     street: 'preflop',
     boards: [[]],
@@ -85,6 +93,7 @@ export function hand(extra: Partial<HandView> & Pick<HandView, 'seats'>): HandVi
     currentBet: 0,
     minRaiseTo: 20,
     ritVote: null,
+    choice: null,
     rabbit: null,
     results: null,
     ...extra,
@@ -98,6 +107,7 @@ export function you(extra: Partial<YouView> = {}): YouView {
     seat: null,
     legal: null,
     mustVoteRit: false,
+    mustChoose: null,
     canShow: false,
     shownCards: [false, false],
     canRabbit: false,
@@ -124,6 +134,7 @@ export interface RoomOpts {
   result?: RoomView['result'];
   handCount?: number;
   code?: string;
+  variant?: RoomView['variant'];
 }
 
 export function room(o: RoomOpts): RoomView {
@@ -142,7 +153,9 @@ export function room(o: RoomOpts): RoomView {
     you: o.you,
     players: o.players,
     seats,
-    seatRequests: o.seatRequests ?? [],    blinds: o.blinds ?? blinds({ sb: h?.sb ?? settings.smallBlind, bb: h?.bb ?? settings.bigBlind }),
+    seatRequests: o.seatRequests ?? [],
+    blinds: o.blinds ?? blinds({ sb: h?.sb ?? settings.smallBlind, bb: h?.bb ?? settings.bigBlind }),
+    variant: o.variant ?? { next: h?.variant ?? settings.variants[0] ?? 'holdem', handsLeft: null },
     hand: h,
     handCount: o.handCount ?? (h ? h.n - 1 : 0),
     nextHandAt: o.nextHandAt ?? null,
