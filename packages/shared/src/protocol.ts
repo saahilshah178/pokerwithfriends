@@ -11,8 +11,9 @@
  * Seats are numbered 0 … settings.maxSeats - 1.
  */
 import type { Card } from './cards';
+import type { VariantId } from './variants';
 
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 
 // ───────────────────────────── Settings ─────────────────────────────
 
@@ -55,6 +56,26 @@ export interface RoomSettings {
   anteType: 'classic' | 'bigBlind';
   blindSchedule: BlindSchedule;
 
+  /**
+   * The games in play (see `VARIANTS` for their rules). Each new hand is dealt
+   * as the next entry in the list, in turn, starting with the first.
+   * `['holdem']` is plain Texas Hold'em. Never empty, no repeats. A change
+   * takes effect with the next deal and restarts the rotation.
+   */
+  variants: VariantId[];
+  /**
+   * How many hands `variants` are played for; after that the table goes back
+   * to Texas Hold'em by itself (`variants` becomes `['holdem']` and this 0).
+   * 0 = until the host changes it. Counted from the moment either setting
+   * last changed. See `RoomView.variant`.
+   */
+  variantHands: number;
+  /**
+   * 'potLimit': no bet or raise may be bigger than the pot (the pot after
+   * calling). 'noLimit': any amount up to all-in. Applies to every variant.
+   */
+  betLimit: BetLimit;
+
   /** Seconds a player has per decision. 0 = no limit. */
   turnTimeSec: number;
   /** Time chips each player gets for the whole game (not refilled). */
@@ -77,7 +98,13 @@ export interface RoomSettings {
   /** Chips a restock gives. */
   rebuyAmount: number;
 
-  /** 'ask': the all-in players vote and all must agree. */
+  /**
+   * Hollywood Hold'em: what trading in your hole cards costs, in big blinds
+   * of the current level, paid into the pot. 0 = free.
+   */
+  redrawFeeBB: number;
+
+  /** 'ask': the all-in players vote and all must agree. Ignored by variants that cannot be run twice. */
   runItTwice: 'off' | 'ask' | 'always';
   /** Let players reveal the undealt board cards after a hand ends early. */
   rabbitHunt: boolean;
@@ -105,6 +132,8 @@ export interface RoomSettings {
   /** Currency symbol for the settle-up screen. */
   currency: string;
 }
+
+export type BetLimit = 'noLimit' | 'potLimit';
 
 // ───────────────────────────── Views ─────────────────────────────
 
@@ -169,17 +198,24 @@ export interface HandSeatView {
   allIn: boolean;
   /**
    * null = holds no cards (folded and mucked, or not dealt in).
-   * Otherwise two entries; an entry is null while that card is face down for
-   * this viewer. A viewer always sees their own cards.
+   * Otherwise one entry per hole card the player holds right now (two in
+   * Hold'em, up to five in other variants, fewer after a discard); an entry is
+   * null while that card is face down for this viewer. A viewer always sees
+   * their own cards.
    */
-  cards: [Card | null, Card | null] | null;
+  cards: (Card | null)[] | null;
   /**
    * Most recent action in the current betting round, for the seat's action bubble.
    * `amount` is the raise-to total for bet/raise, the chips added for call and
    * blind/ante posts, and 0 for fold/check.
    */
   lastAction: { type: ActionType | 'sb' | 'bb' | 'ante'; amount: number; allIn: boolean } | null;
-  /** e.g. "Two Pair, Aces and Kings". Present whenever both cards are visible to the viewer. */
+  /**
+   * e.g. "Two Pair, Aces and Kings". Present whenever all of the player's hole
+   * cards are visible to the viewer and the variant's rules can name a hand
+   * from them (in Omaha only once the flop is out). With two boards from the
+   * deal (Double Board) both hands are named, joined by " · ".
+   */
   handDesc: string | null;
   /** Win probability 0–1 during an all-in runout (settings.showEquity), else null. */
   equity: number | null;
@@ -213,19 +249,59 @@ export type HandStage =
   | 'ritVote'
   /** No more betting possible; remaining streets are being dealt. */
   | 'runout'
+  /**
+   * Some players have a decision to make away from the betting: which hole
+   * cards to discard, which to turn face up, or whether to swap them for new
+   * ones. See `HandView.choice`. Everybody decides at the same time and
+   * nothing is revealed until the last decision is in.
+   */
+  | 'choice'
   /** Hands are being shown and pots awarded. */
   | 'showdown'
   /** Hand is over; `results` is final. */
   | 'complete';
 
-export type Street = 'preflop' | 'flop' | 'turn' | 'river';
+/**
+ * A betting round. 'red1', 'red2' and 'red3' follow the first, second and
+ * third extra community card of a Red River hand. See `STREETS`,
+ * `boardSizeAt` and `streetName` in variants.ts.
+ */
+export type Street = 'preflop' | 'flop' | 'turn' | 'river' | 'red1' | 'red2' | 'red3';
+
+/**
+ * 'discard': throw away `count` of your hole cards. 'expose': turn `count` of
+ * them face up for the whole table. 'redraw': keep your hole cards or shuffle
+ * all of them back into the deck for new ones.
+ */
+export type ChoiceKind = 'discard' | 'expose' | 'redraw';
+
+export interface ChoiceView {
+  kind: ChoiceKind;
+  /** Hole cards to pick for 'discard' and 'expose'. 0 for 'redraw'. */
+  count: number;
+  /** Chips a redraw costs (dead money into the pot). 0 when free or not a redraw. */
+  cost: number;
+  /** Seats that still have to decide. Seats that have decided are not told apart further. */
+  pending: number[];
+  /** When the undecided seats get the default decision. null = no limit. */
+  deadline: number | null;
+  /** Total time granted for the decision in ms, for the countdown ring. null = no limit. */
+  totalMs: number | null;
+}
 
 export interface HandView {
   /** 1-based hand number within this game. */
   n: number;
+  /** The game this hand is played as. */
+  variant: VariantId;
+  /** Betting limit in force for this hand. */
+  betLimit: BetLimit;
   stage: HandStage;
   street: Street;
-  /** One board normally, two when running it twice. Each lists all its cards so far. */
+  /**
+   * One board normally, two when running it twice or in Double Board. Each
+   * lists all its cards so far: up to five, or up to eight in Red River.
+   */
   boards: Card[][];
   buttonSeat: number;
   /** null when there is no small blind this hand. */
@@ -255,7 +331,9 @@ export interface HandView {
   minRaiseTo: number;
   /** Run-it-twice vote state while `stage` is 'ritVote', else null. */
   ritVote: { votes: { seat: number; agree: boolean | null }[]; deadline: number } | null;
-  /** Board cards revealed by a rabbit hunt, else null. */
+  /** What is being decided while `stage` is 'choice', else null. */
+  choice: ChoiceView | null;
+  /** Board cards revealed by a rabbit hunt, else null. Never set in a hand with two boards. */
   rabbit: Card[] | null;
   /** Final pot results once `stage` is 'complete'. */
   results: PotResult[] | null;
@@ -266,9 +344,15 @@ export interface LegalActions {
   /** Chips to add to call (already capped at the player's stack). 0 when checking is possible. */
   callAmount: number;
   canRaise: boolean;
-  /** Raise-to totals for this round. When equal, the only raise is all-in. */
+  /**
+   * Raise-to totals for this round. When equal, that is the only raise.
+   * `maxRaiseTo` is all-in in no-limit; in pot-limit it is the pot-sized raise
+   * when that is less than all-in (see `maxIsAllIn`).
+   */
   minRaiseTo: number;
   maxRaiseTo: number;
+  /** Raising to `maxRaiseTo` puts the player all-in. */
+  maxIsAllIn: boolean;
 }
 
 export interface YouView {
@@ -279,10 +363,15 @@ export interface YouView {
   legal: LegalActions | null;
   /** You must vote on running it twice. */
   mustVoteRit: boolean;
+  /**
+   * You have a decision to make right now (`hand.stage` is 'choice' and you
+   * have not decided yet); answer with a `choose` message. Else null.
+   */
+  mustChoose: { kind: ChoiceKind; count: number; cost: number } | null;
   /** You may show your cards right now. */
   canShow: boolean;
-  /** Which of your two hole cards the whole table can already see. */
-  shownCards: [boolean, boolean];
+  /** Which of your hole cards the whole table can already see, one entry per card you hold. */
+  shownCards: boolean[];
   /** You may trigger a rabbit hunt right now. */
   canRabbit: boolean;
   seatRequested: boolean;
@@ -352,6 +441,16 @@ export interface GameResult {
   standings: { playerId: string; name: string; place: number; stack: number; net: number }[];
 }
 
+export interface VariantStatus {
+  /** What the next hand will be dealt as. (The current hand's game is `hand.variant`.) */
+  next: VariantId;
+  /**
+   * Hands still to be dealt from `settings.variants` before the table goes
+   * back to Texas Hold'em. null = no limit (`settings.variantHands` is 0).
+   */
+  handsLeft: number | null;
+}
+
 export interface RoomView {
   code: string;
   /** Server clock when this view was built. */
@@ -370,6 +469,7 @@ export interface RoomView {
   seats: (string | null)[];
   seatRequests: SeatRequestView[];
   blinds: BlindsView;
+  variant: VariantStatus;
   /** Current hand, or the one that just finished. null before the first deal. */
   hand: HandView | null;
   /** Hands completed this game. */
@@ -387,16 +487,23 @@ export interface RoomView {
 
 /** Transient things that just happened, in order. Used for sound and animation only. */
 export type GameEvent =
-  | { t: 'handStart'; n: number }
+  | { t: 'handStart'; n: number; variant: VariantId }
   | { t: 'post'; seat: number; kind: 'ante' | 'sb' | 'bb'; amount: number }
   | { t: 'deal' }
   /** `amount`: raise-to total for bet/raise, chips added for call, 0 for fold/check. `auto`: forced by a timeout or away status. */
   | { t: 'action'; seat: number; action: ActionType; amount: number; allIn: boolean; auto: boolean }
   | { t: 'collect' }
-  | { t: 'street'; street: 'flop' | 'turn' | 'river'; board: number; cards: Card[] }
+  | { t: 'street'; street: Exclude<Street, 'preflop'>; board: number; cards: Card[] }
+  /** The listed seats have something to decide (`HandView.choice`). */
+  | { t: 'choiceAsk'; kind: ChoiceKind; seats: number[] }
+  /** Sent for every seat once all decisions are in. The cards themselves stay hidden. */
+  | { t: 'discard'; seat: number; count: number }
+  /** A seat swapped its hole cards for new ones, paying `cost` into the pot. */
+  | { t: 'redraw'; seat: number; cost: number }
   | { t: 'ritAsk' }
   | { t: 'ritResult'; twice: boolean }
-  | { t: 'show'; seat: number; cards: [Card | null, Card | null] }
+  /** Cards turned face up: at showdown, voluntarily after the hand, or the forced card in Face-Up Hold'em. One entry per hole card held; null = still face down. */
+  | { t: 'show'; seat: number; cards: (Card | null)[] }
   | { t: 'muck'; seat: number }
   | { t: 'win'; seat: number; amount: number; potIndex: number; board: number }
   | { t: 'bounty'; seat: number; amount: number }
@@ -430,15 +537,25 @@ export interface HandRecordPlayer {
   name: string;
   startStack: number;
   endStack: number;
-  /** As visible to the requesting viewer: their own cards, plus any shown at the table. */
-  cards: [Card | null, Card | null] | null;
+  /**
+   * The hole cards the player ended the hand with, as visible to the
+   * requesting viewer: their own cards, plus any shown at the table.
+   */
+  cards: (Card | null)[] | null;
+  /** Hole cards the viewer themselves threw away or swapped during the hand; empty for everyone else. */
+  discarded: Card[];
 }
 
 export interface HandRecordAction {
   street: Street | 'showdown';
   seat: number;
-  type: ActionType | 'ante' | 'sb' | 'bb' | 'show' | 'muck';
-  /** Chips this action added to the pot. */
+  /**
+   * 'discard': threw hole cards away. 'expose': turned a hole card face up
+   * (Face-Up Hold'em). 'redraw': swapped hole cards for new ones. These three
+   * are recorded on the street they happened on.
+   */
+  type: ActionType | 'ante' | 'sb' | 'bb' | 'show' | 'muck' | 'discard' | 'expose' | 'redraw';
+  /** Chips this action added to the pot (the fee for a 'redraw'). */
   amount: number;
   /** The player's total bet in this betting round after the action. */
   to: number;
@@ -449,6 +566,7 @@ export interface HandRecordAction {
 
 export interface HandRecord {
   n: number;
+  variant: VariantId;
   startedAt: number;
   endedAt: number;
   level: number;
@@ -468,13 +586,14 @@ export interface HandRecord {
 
 export interface HandSummary {
   n: number;
+  variant: VariantId;
   endedAt: number;
   totalPot: number;
   /** First board. */
   board: Card[];
   winners: { playerId: string; name: string; amount: number }[];
   /** The viewer's own cards and result in that hand, if they were dealt in. */
-  yourCards: [Card, Card] | null;
+  yourCards: Card[] | null;
   yourNet: number | null;
 }
 
@@ -526,7 +645,16 @@ export type ClientMessage =
    */
   | { type: 'act'; hand: number; seq: number; action: 'fold' | 'check' | 'call' | 'raise'; amount?: number }
   | { type: 'timeChip' }
-  | { type: 'show'; cards: 'both' | 0 | 1 }
+  /** After the hand: show all your hole cards, or just the one at this index. */
+  | { type: 'show'; cards: 'all' | number }
+  /**
+   * Your decision while `you.mustChoose` is set. `hand` is the hand number
+   * (stale answers are ignored). For 'discard' and 'expose', `cards` lists the
+   * indexes (into your hole cards, as in `HandSeatView.cards`) of exactly
+   * `count` distinct cards. For 'redraw', `redraw` says whether to swap.
+   * A decision is final once sent.
+   */
+  | { type: 'choose'; hand: number; cards?: number[]; redraw?: boolean }
   | { type: 'ritVote'; agree: boolean }
   | { type: 'rabbit' }
   /** With `to` (a player id) the message is a whisper only that player and you can see. */

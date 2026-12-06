@@ -3,7 +3,7 @@ import { holeInfo } from './cardinfo';
 import { clamp, legalize, makeEnv } from './common';
 import { easyPostflop, hardPostflop, mediumPostflop } from './postflop';
 import { easyPreflop, hardPreflop, mediumPreflop } from './preflop';
-import type { BotContext, BotDecision, RandomInt } from './types';
+import type { BotChoice, BotChoiceContext, BotContext, BotDecision, RandomInt } from './types';
 
 export * from './types';
 
@@ -55,6 +55,18 @@ export function decideBotAction(ctx: BotContext, randomInt: RandomInt): BotDecis
   } catch {
     return legalize(ctx, ctx.legal.canCheck ? { action: 'check' } : { action: 'fold' });
   }
+}
+
+/**
+ * Decide a discard, an exposure or a redraw. Always returns a valid answer of
+ * the kind asked for: `count` distinct indexes into `ctx.hole`, or a redraw flag.
+ */
+export function decideBotChoice(ctx: BotChoiceContext, randomInt: RandomInt): BotChoice {
+  void randomInt;
+  if (ctx.kind === 'redraw') return { kind: 'redraw', redraw: false };
+  // Placeholder: the last cards dealt.
+  const cards = ctx.hole.map((_, i) => i).slice(-Math.max(0, ctx.count));
+  return { kind: ctx.kind, cards };
 }
 
 /** How long the bot should appear to think before acting, in ms. */

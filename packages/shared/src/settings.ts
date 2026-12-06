@@ -1,4 +1,5 @@
 import type { BlindLevel, BlindSchedule, RoomSettings } from './protocol';
+import { isVariantId, VARIANT_IDS, type VariantId } from './variants';
 
 export const DEFAULT_SETTINGS: RoomSettings = {
   maxSeats: 9,
@@ -8,6 +9,9 @@ export const DEFAULT_SETTINGS: RoomSettings = {
   ante: 0,
   anteType: 'classic',
   blindSchedule: { mode: 'off', interval: 10, multiplier: 1.5, levels: [] },
+  variants: ['holdem'],
+  variantHands: 0,
+  betLimit: 'noLimit',
   turnTimeSec: 30,
   timeChips: 2,
   timeChipSec: 30,
@@ -16,6 +20,7 @@ export const DEFAULT_SETTINGS: RoomSettings = {
   seatApproval: false,
   rebuy: 'host',
   rebuyAmount: 2000,
+  redrawFeeBB: 1,
   runItTwice: 'off',
   rabbitHunt: true,
   sevenDeuceBounty: 0,
@@ -41,6 +46,9 @@ export const SETTINGS_LIMITS = {
   blindInterval: { min: 1, max: 1000 },
   blindMultiplier: { min: 1.05, max: 10 },
   blindLevels: { max: 60 },
+  /** 0 = until the host changes it. */
+  variantHands: { min: 0, max: 1000 },
+  redrawFeeBB: { min: 0, max: 10 },
   /** 0 (no limit) is also allowed. */
   turnTimeSec: { min: 5, max: 600 },
   timeChips: { min: 0, max: 20 },
@@ -70,6 +78,17 @@ function oneOf<T extends string>(value: unknown, options: readonly T[], fallback
 
 function bool(value: unknown, fallback: boolean): boolean {
   return typeof value === 'boolean' ? value : fallback;
+}
+
+/**
+ * A valid `settings.variants`: known ids only, each once, in the order given.
+ * Anything that leaves no variant at all falls back to `fallback`.
+ */
+export function sanitizeVariants(value: unknown, fallback: readonly VariantId[]): VariantId[] {
+  if (!Array.isArray(value)) return [...fallback];
+  const out: VariantId[] = [];
+  for (const v of value.slice(0, 4 * VARIANT_IDS.length)) if (isVariantId(v) && !out.includes(v)) out.push(v);
+  return out.length > 0 ? out : [...fallback];
 }
 
 function sanitizeLevel(value: unknown): BlindLevel | null {
@@ -111,7 +130,7 @@ export function applySettingsPatch(base: RoomSettings, patch: unknown): RoomSett
   const has = (key: keyof RoomSettings) => Object.prototype.hasOwnProperty.call(p, key);
   const L = SETTINGS_LIMITS;
 
-  const next: RoomSettings = { ...base, blindSchedule: { ...base.blindSchedule } };
+  const next: RoomSettings = { ...base, blindSchedule: { ...base.blindSchedule }, variants: [...base.variants] };
 
   if (has('maxSeats')) next.maxSeats = int(p.maxSeats, L.maxSeats.min, L.maxSeats.max, base.maxSeats);
   if (has('startingStack')) {
@@ -123,6 +142,13 @@ export function applySettingsPatch(base: RoomSettings, patch: unknown): RoomSett
   if (has('ante')) next.ante = int(p.ante, L.ante.min, L.ante.max, base.ante);
   if (has('anteType')) next.anteType = oneOf(p.anteType, ['classic', 'bigBlind'] as const, base.anteType);
   if (has('blindSchedule')) next.blindSchedule = sanitizeSchedule(p.blindSchedule, base.blindSchedule);
+
+  if (has('variants')) next.variants = sanitizeVariants(p.variants, base.variants);
+  if (has('variantHands')) next.variantHands = int(p.variantHands, L.variantHands.min, L.variantHands.max, base.variantHands);
+  // Plain Hold'em for a number of hands and then Hold'em again says nothing.
+  if (next.variants.length === 1 && next.variants[0] === 'holdem') next.variantHands = 0;
+  if (has('betLimit')) next.betLimit = oneOf(p.betLimit, ['noLimit', 'potLimit'] as const, base.betLimit);
+  if (has('redrawFeeBB')) next.redrawFeeBB = int(p.redrawFeeBB, L.redrawFeeBB.min, L.redrawFeeBB.max, base.redrawFeeBB);
 
   if (has('turnTimeSec')) {
     const raw = int(p.turnTimeSec, 0, L.turnTimeSec.max, base.turnTimeSec);
