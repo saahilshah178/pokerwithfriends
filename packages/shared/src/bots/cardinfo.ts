@@ -271,22 +271,22 @@ export function madeHand(variant: VariantId, hole: readonly Card[], board: reado
       // only count it when the board alone (plus the card) does not already make it
       if (!exactlyTwo && valueCategory(evaluateCodes(boardBuf, nb + 1, deck)) >= ncat) continue;
       drawOuts++;
-      if (ncat >= 5 && !nutFlushDraw) nutFlushDraw = holdsTopOfSuit(suitOf(c), nh, nb, used, codes);
+      if (ncat >= 5 && !nutFlushDraw) nutFlushDraw = holdsTopOfSuit(suitOf(c), nh, nb, codes);
     }
   }
   return { category, cls, drawOuts, nutFlushDraw };
 }
 
-/** The hand holds the highest card of `suit` that is not on the board. */
-function holdsTopOfSuit(suit: number, nh: number, nb: number, used: Uint8Array, codes: Int32Array): boolean {
+/** The hand holds the highest card of `suit` that is not on the board (codes of a suit rise with the rank). */
+function holdsTopOfSuit(suit: number, nh: number, nb: number, codes: Int32Array): boolean {
   let top = -1;
   for (let k = 0; k < codes.length; k++) {
     const c = codes[k]!;
-    if (suitOf(c) !== suit) continue;
+    if (suitOf(c) !== suit || c <= top) continue;
     let onBoard = false;
     for (let i = 0; i < nb; i++) if (boardBuf[i] === c) onBoard = true;
-    if (!onBoard && c > top) top = c;
+    if (!onBoard) top = c;
   }
-  for (let i = 0; i < nh; i++) if (holeBuf[i] === top) return used[top] === 1;
+  for (let i = 0; i < nh; i++) if (holeBuf[i] === top) return true;
   return false;
 }

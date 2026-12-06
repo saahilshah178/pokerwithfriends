@@ -15,9 +15,10 @@ export interface VariantProfile {
   /** Multiplier on the hard bot's pure bluffs, heads-up and multiway. */
   bluffHU: number;
   bluffMulti: number;
-  /** Monte Carlo samples relative to Hold'em, so that a decision costs about the same in every game. */
-  sampleScale: number;
-  /** Most opponents worth simulating: past this the equity barely moves and the cost grows. */
+  /**
+   * Most opponents worth simulating: past this the equity barely moves and
+   * the cost grows (Big O evaluates 100 five-card hands per player).
+   */
   maxOpps: number;
   /** Big-bet caution of the Omaha family: no-limit bets stay at pot size unless the stack is short. */
   potCap: boolean;
@@ -35,7 +36,6 @@ const HOLDEM: VariantProfile = {
   eqOffset: 0,
   bluffHU: 1,
   bluffMulti: 1,
-  sampleScale: 1,
   maxOpps: 4,
   potCap: false,
   nutGame: false,
@@ -50,7 +50,6 @@ const PROFILES: Readonly<Record<VariantId, VariantProfile>> = {
     eqOffset: 0.05,
     bluffHU: 0.8,
     bluffMulti: 0.3,
-    sampleScale: 0.6,
     potCap: true,
     nutGame: true,
     airScale: 0.6, // big draws bet too
@@ -61,21 +60,20 @@ const PROFILES: Readonly<Record<VariantId, VariantProfile>> = {
     eqOffset: 0.07,
     bluffHU: 0.6,
     bluffMulti: 0.2,
-    sampleScale: 0.45,
     maxOpps: 3,
     potCap: true,
     nutGame: true,
     airScale: 0.5,
   },
   pineapple: { ...HOLDEM, vpip: { easy: 1.1, medium: 1, hard: 1 }, eqOffset: 0.02, bluffHU: 0.9, bluffMulti: 0.9 },
-  crazyPineapple: { ...HOLDEM, vpip: { easy: 1.2, medium: 1.1, hard: 1.1 }, eqOffset: 0.03, bluffHU: 0.8, bluffMulti: 0.8, sampleScale: 0.8 },
-  lazyPineapple: { ...HOLDEM, vpip: { easy: 1.3, medium: 1.15, hard: 1.15 }, eqOffset: 0.05, bluffHU: 0.7, bluffMulti: 0.7, sampleScale: 0.7 },
-  irish: { ...HOLDEM, vpip: { easy: 1.3, medium: 1.2, hard: 1.2 }, eqOffset: 0.04, bluffHU: 0.7, bluffMulti: 0.7, sampleScale: 0.7 },
-  redRiver: { ...HOLDEM, eqOffset: 0.03, bluffHU: 0.7, bluffMulti: 0.7, sampleScale: 0.9 },
+  crazyPineapple: { ...HOLDEM, vpip: { easy: 1.2, medium: 1.1, hard: 1.1 }, eqOffset: 0.03, bluffHU: 0.8, bluffMulti: 0.8 },
+  lazyPineapple: { ...HOLDEM, vpip: { easy: 1.3, medium: 1.15, hard: 1.15 }, eqOffset: 0.05, bluffHU: 0.7, bluffMulti: 0.7 },
+  irish: { ...HOLDEM, vpip: { easy: 1.3, medium: 1.2, hard: 1.2 }, eqOffset: 0.04, bluffHU: 0.7, bluffMulti: 0.7 },
+  redRiver: { ...HOLDEM, eqOffset: 0.03, bluffHU: 0.7, bluffMulti: 0.7 },
   shortDeck: { ...HOLDEM, vpip: { easy: 1.2, medium: 1.15, hard: 1.2 }, eqOffset: 0.03, bluffHU: 0.9, bluffMulti: 0.9 },
   faceUp: { ...HOLDEM, vpip: { easy: 1, medium: 0.95, hard: 1 }, bluffHU: 1.1, bluffMulti: 1.1 },
   hollywood: HOLDEM,
-  doubleBoard: { ...HOLDEM, vpip: { easy: 1.1, medium: 1, hard: 1 }, eqOffset: 0.02, bluffHU: 0.7, bluffMulti: 0.7, sampleScale: 0.6 },
+  doubleBoard: { ...HOLDEM, vpip: { easy: 1.1, medium: 1, hard: 1 }, eqOffset: 0.02, bluffHU: 0.7, bluffMulti: 0.7 },
 };
 
 export function variantProfile(variant: VariantId): VariantProfile {

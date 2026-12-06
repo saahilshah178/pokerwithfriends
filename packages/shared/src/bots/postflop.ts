@@ -100,7 +100,9 @@ export function mediumPostflop(e: Env): BotDecision {
   }
 
   if (eq >= 0.82 && canRaise && e.chance(0.6)) return guard(potRaiseTo(e, 0.75));
-  const need = e.potOdds + 0.05 + 0.02 * Math.max(0, opps - 1) + off;
+  let need = e.potOdds + 0.05 + 0.02 * Math.max(0, opps - 1) + off;
+  // In the Omaha family a wrap or the nut flush draw is a hand in itself: its outs are good ones.
+  if (e.profile.nutGame && !river && (mh.drawOuts >= 12 || mh.nutFlushDraw)) need -= 0.06;
   return eq >= need ? guard(CALL) : FOLD;
 }
 

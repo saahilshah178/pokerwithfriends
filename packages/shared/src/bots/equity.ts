@@ -294,8 +294,7 @@ export function simulatedOpps(e: Env, cap = e.profile.maxOpps): number {
 const KEPT_FLOOR = 0.12;
 
 /**
- * Equity of the bot's hand in its spot: `samples` is the Hold'em budget,
- * scaled for the variant's cost; opponents who show cards play them, the
+ * Equity of the bot's hand in its spot, from `samples` deals: opponents who show cards play them, the
  * rest of what is shown is dead; in Hollywood the opponents who redrew hold
  * random hands and the others kept hands they liked.
  */
@@ -308,7 +307,7 @@ export function spotEquity(e: Env, opps: number, samples: number, minPct: number
     hole: ctx.hole,
     boards: e.boards,
     opps,
-    samples: Math.max(24, Math.round(samples * profile.sampleScale)),
+    samples,
     rnd: e.rnd,
     minPct,
     airReject: airReject * profile.airScale,
