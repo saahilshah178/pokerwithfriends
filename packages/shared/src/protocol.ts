@@ -65,9 +65,9 @@ export interface RoomSettings {
   variants: VariantId[];
   /**
    * How many hands `variants` are played for; after that the table goes back
-   * to Texas Hold'em by itself (`variants` becomes `['holdem']` and this 0).
-   * 0 = until the host changes it. Counted from the moment either setting
-   * last changed. See `RoomView.variant`.
+   * to no-limit Texas Hold'em by itself (`variants` becomes `['holdem']`,
+   * this 0 and `betLimit` 'noLimit'). 0 = until the host changes it. Counted
+   * from the moment either setting last changed. See `RoomView.variant`.
    */
   variantHands: number;
   /**

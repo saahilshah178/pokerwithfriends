@@ -419,7 +419,9 @@ function ChangeGame({ view, onDone }: { view: RoomView; onDone: () => void }) {
   const [hands, setHands] = useState(s.variantHands || 10);
   const valid = Number.isInteger(hands) && hands >= 1 && hands <= SETTINGS_LIMITS.variantHands.max;
   const apply = (variants: VariantId[], variantHands: number, done: string) => {
-    if (tableSendHost({ cmd: 'updateSettings', patch: { variants, variantHands } })) {
+    // Going back to Hold'em by hand does what the end of a run does: no-limit again.
+    const patch = isPlainHoldem(variants) ? { variants, variantHands, betLimit: 'noLimit' as const } : { variants, variantHands };
+    if (tableSendHost({ cmd: 'updateSettings', patch })) {
       useRoom.getState().toast(done, 'success');
       onDone();
     }
