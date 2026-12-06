@@ -66,9 +66,11 @@ export function computeEquity(
   const maxBoard = 5 + (rules.redRiver ? RED_RIVER_MAX_EXTRA : 0);
   if (board.length > maxBoard) throw new Error(`board has more than ${maxBoard} cards`);
   const evaluate = variantEvaluator(rules);
+  const inDeck = new Set(createDeck(rules.deck));
   const used = new Set<number>();
   const take = (c: Card) => {
     const code = cardCode(c);
+    if (!inDeck.has(c)) throw new Error(`${c} is not in the ${rules.deck} deck`);
     if (used.has(code)) throw new Error(`duplicate card ${c}`);
     used.add(code);
     return code;
@@ -78,7 +80,7 @@ export function computeEquity(
   board.forEach((c, i) => (boardBuf[i] = take(c)));
   for (const d of opts.dead ?? []) used.add(cardCode(d));
   const rest: number[] = [];
-  for (const c of createDeck(rules.deck)) {
+  for (const c of inDeck) {
     const code = cardCode(c);
     if (!used.has(code)) rest.push(code);
   }
