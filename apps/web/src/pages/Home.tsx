@@ -1,13 +1,16 @@
-import { DEFAULT_SETTINGS, MAX_NAME_LENGTH, ROOM_CODE_LENGTH, SETTINGS_LIMITS } from '@pwf/shared';
-import type { BlindScheduleMode, RoomSettings } from '@pwf/shared';
+import { DEFAULT_SETTINGS, MAX_NAME_LENGTH, ROOM_CODE_LENGTH, SETTINGS_LIMITS, sanitizeVariants, variantRules } from '@pwf/shared';
+import type { BetLimit, BlindScheduleMode, RoomSettings, VariantId } from '@pwf/shared';
 import clsx from 'clsx';
 import { useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { VariantPicker } from '../components/VariantPicker';
+import { VariantCue } from '../components/VariantRules';
 import { createRoom, getRoomInfo, normalizeRoomCode } from '../lib/api';
 import { formatChips } from '../lib/format';
 import { cleanName, forgetRoom, getName, getRecentRooms, setName } from '../lib/identity';
 import type { RecentRoom } from '../lib/identity';
 import { navigate } from '../lib/router';
+import { gamesLabel, handsText, isPlainHoldem, suggestsPotLimit } from '../lib/variants';
 import { NumberInput, Segmented, Toggle } from '../panels/ui';
 import './home.css';
 
@@ -26,7 +29,7 @@ export function Home() {
       <main className="home-wrap">
         <header className="home-head">
           <h1 className="home-title">Poker with Friends</h1>
-          <p className="home-lede">No-limit hold’em with your friends. You host, they join with a link.</p>
+          <p className="home-lede">Hold’em, Omaha and more with your friends. You host, they join with a link.</p>
         </header>
 
         <div className="home-grid">
@@ -51,6 +54,8 @@ export function Home() {
 // ───────────────────────────── Game options ─────────────────────────────
 
 type TimerMode = 'none' | 'seconds';
+/** How long games other than plain Hold'em are played: a number of hands, or the whole game. */
+type VariantRun = 'hands' | 'game';
 
 interface GameOptions {
   startingStack: number;
@@ -61,6 +66,11 @@ interface GameOptions {
   turnTimeSec: number;
   stats: boolean;
   handHistory: boolean;
+  variants: VariantId[];
+  variantRun: VariantRun;
+  /** Hands to play `variants` for when `variantRun` is 'hands'. */
+  variantHands: number;
+  betLimit: BetLimit;
 }
 
 const OPTIONS_KEY = 'pwf.gameOptions';
@@ -76,6 +86,10 @@ const DEFAULT_OPTIONS: GameOptions = {
   turnTimeSec: DEFAULT_SETTINGS.turnTimeSec,
   stats: DEFAULT_SETTINGS.stats,
   handHistory: DEFAULT_SETTINGS.handHistory,
+  variants: DEFAULT_SETTINGS.variants,
+  variantRun: 'hands',
+  variantHands: 10,
+  betLimit: DEFAULT_SETTINGS.betLimit,
 };
 
 const intIn = (v: unknown, min: number, max: number): v is number =>
@@ -101,6 +115,10 @@ function loadOptions(): GameOptions {
       saved.turnTimeSec === 0 || intIn(saved.turnTimeSec, L.turnTimeSec.min, L.turnTimeSec.max) ? (saved.turnTimeSec as number) : d.turnTimeSec,
     stats: typeof saved.stats === 'boolean' ? saved.stats : d.stats,
     handHistory: typeof saved.handHistory === 'boolean' ? saved.handHistory : d.handHistory,
+    variants: sanitizeVariants(saved.variants, d.variants),
+    variantRun: saved.variantRun === 'game' ? 'game' : d.variantRun,
+    variantHands: intIn(saved.variantHands, 1, L.variantHands.max) ? saved.variantHands : d.variantHands,
+    betLimit: saved.betLimit === 'potLimit' ? 'potLimit' : d.betLimit,
   };
   if (o.smallBlind > o.bigBlind) {
     o.smallBlind = d.smallBlind;
@@ -129,6 +147,9 @@ function validate(o: GameOptions): Partial<Record<keyof GameOptions, string>> {
   if (o.turnTimeSec !== 0 && !intIn(o.turnTimeSec, L.turnTimeSec.min, L.turnTimeSec.max)) {
     errors.turnTimeSec = `Between ${L.turnTimeSec.min} and ${L.turnTimeSec.max} seconds.`;
   }
+  if (!isPlainHoldem(o.variants) && o.variantRun === 'hands' && !intIn(o.variantHands, 1, L.variantHands.max)) {
+    errors.variantHands = `Between 1 and ${L.variantHands.max} hands.`;
+  }
   return errors;
 }
 
@@ -143,6 +164,7 @@ function StartTable() {
   const [name, setNameValue] = useState(getName);
   const [opts, setOpts] = useState<GameOptions>(loadOptions);
   const [editing, setEditing] = useState(false);
+  const [choosing, setChoosing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
@@ -163,7 +185,8 @@ function StartTable() {
       return;
     }
     if (!valid) {
-      setEditing(true);
+      if (errors.variantHands) setChoosing(true);
+      else setEditing(true);
       setError('Some rules need fixing.');
       return;
     }
@@ -171,6 +194,7 @@ function StartTable() {
     setError(null);
     setName(clean);
     saveOptions(opts);
+    const plain = isPlainHoldem(opts.variants);
     const settings: Partial<RoomSettings> = {
       startingStack: opts.startingStack,
       smallBlind: opts.smallBlind,
@@ -180,6 +204,10 @@ function StartTable() {
       rebuyAmount: opts.startingStack,
       stats: opts.stats,
       handHistory: opts.handHistory,
+      variants: opts.variants,
+      variantHands: plain || opts.variantRun === 'game' ? 0 : opts.variantHands,
+      // Pot limit is offered with the other games; plain Hold'em starts no-limit.
+      betLimit: plain ? 'noLimit' : opts.betLimit,
     };
     try {
       const code = await createRoom(clean, settings);
@@ -225,6 +253,8 @@ function StartTable() {
             setError(null);
           }}
         />
+
+        <GameChoice opts={opts} set={set} error={errors.variantHands} open={choosing} onOpen={setChoosing} />
 
         <div className="home-rules-head">
           <span className="label mb-0">Rules</span>
@@ -359,6 +389,133 @@ function StartTable() {
         )}
       </form>
     </section>
+  );
+}
+
+/** The game to deal: Texas Hold'em unless the host picks other games, for some hands or the whole game. */
+function GameChoice({
+  opts,
+  set,
+  error,
+  open,
+  onOpen,
+}: {
+  opts: GameOptions;
+  set: <K extends keyof GameOptions>(key: K, value: GameOptions[K]) => void;
+  error?: string;
+  open: boolean;
+  onOpen: (open: boolean) => void;
+}) {
+  const editorId = useId();
+  const plain = isPlainHoldem(opts.variants);
+  const single = opts.variants.length === 1 ? variantRules(opts.variants[0]) : null;
+  const run =
+    opts.variantRun === 'game'
+      ? 'Whole game.'
+      : `First ${Number.isFinite(opts.variantHands) ? handsText(opts.variantHands) : '–'}, then Texas Hold’em.`;
+  const potLimitGames = opts.variants.filter((id) => suggestsPotLimit([id])).map((id) => variantRules(id).name);
+  const limit = opts.betLimit === 'potLimit' ? 'Pot limit.' : 'No limit.';
+  const feeChips = Number.isFinite(opts.bigBlind) ? ` (${formatChips(DEFAULT_SETTINGS.redrawFeeBB * opts.bigBlind)} chips)` : '';
+
+  return (
+    <>
+      <div className="home-rules-head">
+        <span className="label mb-0">Game</span>
+        <button type="button" className="home-link" aria-expanded={open} aria-controls={editorId} onClick={() => onOpen(!open)}>
+          {open ? 'Done' : 'Change game'}
+        </button>
+      </div>
+
+      {open ? (
+        <div id={editorId} className="home-game-editor">
+          <VariantPicker value={opts.variants} onChange={(v) => set('variants', v)} />
+          {!plain && (
+            <div className="home-sheet home-game-opts">
+              <div className="home-editor-row">
+                <span className="label">How long</span>
+                <div className="home-inline">
+                  <Segmented<VariantRun>
+                    size="sm"
+                    className="home-seg"
+                    ariaLabel="How long to play these games"
+                    value={opts.variantRun}
+                    onChange={(v) => set('variantRun', v)}
+                    options={[
+                      { value: 'hands', label: 'Number of hands' },
+                      { value: 'game', label: 'Whole game' },
+                    ]}
+                  />
+                  {opts.variantRun === 'hands' && (
+                    <NumberInput
+                      className="w-[6.5rem]"
+                      value={opts.variantHands}
+                      onChange={(v) => set('variantHands', v)}
+                      invalid={!!error}
+                      suffix="hands"
+                      ariaLabel="Number of hands"
+                    />
+                  )}
+                </div>
+                {error ? (
+                  <p className="home-err-sm">{error}</p>
+                ) : (
+                  <p className="home-help">
+                    {opts.variantRun === 'hands' ? 'Then the table goes back to Texas Hold’em by itself.' : 'Until you change it at the table.'}
+                  </p>
+                )}
+              </div>
+              <div className="home-editor-row">
+                <span className="label">Betting</span>
+                <Segmented<BetLimit>
+                  size="sm"
+                  className="home-seg"
+                  ariaLabel="Betting limit"
+                  value={opts.betLimit}
+                  onChange={(v) => set('betLimit', v)}
+                  options={[
+                    { value: 'noLimit', label: 'No limit' },
+                    { value: 'potLimit', label: 'Pot limit' },
+                  ]}
+                />
+                <p className="home-help">
+                  {suggestsPotLimit(opts.variants) && opts.betLimit === 'noLimit'
+                    ? `${potLimitGames.join(' and ')} ${potLimitGames.length > 1 ? 'are' : 'is'} usually played pot limit.`
+                    : opts.betLimit === 'potLimit'
+                      ? 'No bet or raise can be bigger than the pot.'
+                      : 'Any bet up to all-in.'}
+                </p>
+              </div>
+              {opts.variants.includes('hollywood') && (
+                <p className="home-help home-editor-row">
+                  Trading in costs {DEFAULT_SETTINGS.redrawFeeBB} big blind{feeChips} in Hollywood Hold’em. You can change that at the table.
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+      ) : (
+        <button
+          type="button"
+          className={clsx('home-sheet home-game', error && 'is-bad')}
+          aria-controls={editorId}
+          aria-expanded={false}
+          onClick={() => onOpen(true)}
+        >
+          <span className="home-game-main">
+            <span className="min-w-0">
+              <span className="home-game-name">{gamesLabel(opts.variants)}</span>
+              <span className="home-game-tag">{single ? single.tagline : 'A different game each hand, in turn.'}</span>
+            </span>
+            {single && <VariantCue id={single.id} />}
+          </span>
+          {!plain && (
+            <span className="home-sheet-note">
+              {run} {limit}
+            </span>
+          )}
+        </button>
+      )}
+    </>
   );
 }
 

@@ -1,6 +1,8 @@
-import type { RoomView } from '@pwf/shared';
+import { SETTINGS_LIMITS, VARIANT_LIST, variantRules } from '@pwf/shared';
+import type { RoomView, VariantId } from '@pwf/shared';
 import clsx from 'clsx';
 import {
+  BookOpen,
   CircleStop,
   Ellipsis,
   LogOut,
@@ -18,10 +20,13 @@ import { QRCodeSVG } from 'qrcode.react';
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import { Modal } from '../components/Modal';
+import { VariantCue, VariantRulesCard } from '../components/VariantRules';
 import { roomLink } from '../lib/config';
 import { formatChips } from '../lib/format';
 import { navigate } from '../lib/router';
 import { formatCountdown, useServerNow } from '../lib/time';
+import { handsText, isPlainHoldem } from '../lib/variants';
+import { NumberInput } from '../panels/ui';
 import { usePrefs } from '../store/prefs';
 import { useRoom } from '../store/room';
 import { useUI } from '../store/ui';
@@ -53,6 +58,8 @@ export function usePopover(): [boolean, (open: boolean) => void, RefObject<HTMLD
 
 export function TopBar({ view, compact }: { view: RoomView; compact: boolean }) {
   const [confirmEnd, setConfirmEnd] = useState(false);
+  const [rules, setRules] = useState(false);
+  const game = gameStatus(view);
   return (
     <header
       className={clsx(
@@ -62,6 +69,8 @@ export function TopBar({ view, compact }: { view: RoomView; compact: boolean }) 
     >
       <ShareButton code={view.code} compact={compact} />
       <BlindsIndicator view={view} compact={compact} />
+      {/* On a phone, plain Hold'em is not worth the room for players; its rules are in the menu. */}
+      {!(compact && game.plain && !view.you.isHost) && <GameIndicator view={view} compact={compact} />}
       {!compact && <StatusPill view={view} />}
       <div className="min-w-0 flex-1" />
       {!compact && view.you.isHost && <HostControls view={view} onEnd={() => setConfirmEnd(true)} />}
@@ -78,11 +87,16 @@ export function TopBar({ view, compact }: { view: RoomView; compact: boolean }) 
       <SoundButton />
       <PanelButton />
       {compact ? (
-        <MoreMenu view={view} onEnd={() => setConfirmEnd(true)} />
+        <MoreMenu view={view} onEnd={() => setConfirmEnd(true)} onRules={() => setRules(true)} />
       ) : (
         <IconButton label="Leave table" onClick={() => navigate('/')}>
           <LogOut size={18} />
         </IconButton>
+      )}
+      {rules && (
+        <Modal title={variantRules(game.current).name} size="sm" onClose={() => setRules(false)}>
+          <GameInfo view={view} />
+        </Modal>
       )}
       {confirmEnd && (
         <Modal
@@ -238,7 +252,7 @@ function BlindsIndicator({ view, compact }: { view: RoomView; compact: boolean }
   }
 
   return (
-    <div ref={ref} className="relative min-w-0">
+    <div ref={ref} className="relative min-w-0 shrink-0">
       <button
         type="button"
         className={clsx(
@@ -293,6 +307,167 @@ function Row({ label, value }: { label: string; value: string }) {
     <div className="flex items-center justify-between gap-3 py-0.5">
       <span className="text-muted">{label}</span>
       <span className="chips text-ink">{value}</span>
+    </div>
+  );
+}
+
+// ───────── Game ─────────
+
+/** The game of the current hand (the next one before any deal), what follows it, and whether anything but Hold'em is set. */
+function gameStatus(view: RoomView) {
+  const current = view.hand?.variant ?? view.variant.next;
+  const { next, handsLeft } = view.variant;
+  const plain = current === 'holdem' && next === 'holdem' && handsLeft === null && isPlainHoldem(view.settings.variants);
+  const limit = (view.hand?.betLimit ?? view.settings.betLimit) === 'potLimit' ? 'Pot limit' : 'No limit';
+  return { current, next, handsLeft, plain, limit };
+}
+
+/** "Omaha / 6 hands left": the game being played. Opens its rules, and for the host the quick game change. */
+function GameIndicator({ view, compact }: { view: RoomView; compact: boolean }) {
+  const [open, setOpen, ref] = usePopover();
+  const { current, next, handsLeft, plain, limit } = gameStatus(view);
+  const detail = next !== current ? `Next: ${variantRules(next).name}` : handsLeft !== null ? `${handsText(handsLeft)} left` : limit;
+  const name = variantRules(current).name;
+  return (
+    // On a phone the popover spans the top bar, so it is placed against the header rather than this button.
+    <div ref={ref} className={clsx('min-w-0', !compact && 'relative')}>
+      <button
+        type="button"
+        className={clsx(
+          'flex min-w-0 max-w-full items-center gap-2 overflow-hidden rounded-lg text-left',
+          compact ? 'h-8 px-1.5' : 'h-9 px-2',
+          plain ? 'hover:bg-surface-2' : 'border border-line bg-surface-2/70 hover:bg-surface-3',
+        )}
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        aria-label={`${name} · ${detail}. Game rules${view.you.isHost ? ' and change game' : ''}`}
+        title="Game"
+      >
+        {!compact && !plain && <VariantCue id={current} />}
+        <div className="min-w-0 leading-tight">
+          <div className={clsx('truncate font-semibold', compact ? 'text-[13px]' : 'text-sm', plain ? 'text-muted' : 'text-ink')}>
+            {name}
+          </div>
+          <div className={clsx('truncate text-[10px] font-medium', handsLeft !== null && handsLeft <= 1 ? 'text-warn' : 'text-faint')}>
+            {detail}
+          </div>
+        </div>
+      </button>
+      {open && (
+        <div
+          className={clsx(
+            'absolute top-full z-50 mt-2 rounded-xl border border-line bg-surface p-3 shadow-pop animate-pop-in',
+            compact ? 'inset-x-2' : 'left-0 w-[22rem]',
+          )}
+        >
+          <GameInfo view={view} />
+          {view.you.isHost ? (
+            <ChangeGame view={view} onDone={() => setOpen(false)} />
+          ) : (
+            <p className="mt-3 border-t border-line pt-2.5 text-xs text-faint">Only the host can change the game.</p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** What is played now and next, and the rules of every game in play. */
+function GameInfo({ view }: { view: RoomView }) {
+  const { current, next, handsLeft, limit } = gameStatus(view);
+  const games = [...new Set<VariantId>([current, next, ...view.settings.variants])];
+  const [shown, setShown] = useState<VariantId>(current);
+  const r = variantRules(shown);
+  return (
+    <div className="text-sm">
+      <Row label={view.hand ? 'This hand' : 'First hand'} value={`${variantRules(current).name}, ${limit.toLowerCase()}`} />
+      {next !== current && <Row label="Next hand" value={variantRules(next).name} />}
+      {!!handsLeft && <Row label="Before Hold’em" value={`${handsText(handsLeft)} left`} />}
+      {view.settings.variants.length > 1 && (
+        <p className="mt-1 text-xs text-muted">Dealt in turn: {view.settings.variants.map((id) => variantRules(id).name).join(', ')}.</p>
+      )}
+
+      {games.length > 1 && (
+        <div className="mt-3 flex flex-wrap gap-1" role="tablist" aria-label="Rules of">
+          {games.map((id) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={id === shown}
+              className={clsx('btn btn-sm', id === shown ? 'btn-secondary' : 'btn-ghost')}
+              onClick={() => setShown(id)}
+            >
+              {variantRules(id).name}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="mt-3 max-h-[min(44dvh,22rem)] overflow-y-auto rounded-lg border border-line bg-bg/40 p-3">
+        <VariantRulesCard id={r.id} />
+      </div>
+    </div>
+  );
+}
+
+const QUICK_GAMES = VARIANT_LIST.filter((r) => r.id !== 'holdem');
+
+/** The host's shortcut: play the next N hands as another game, or go back to Hold'em now. */
+function ChangeGame({ view, onDone }: { view: RoomView; onDone: () => void }) {
+  const s = view.settings;
+  const [variant, setVariant] = useState<VariantId>(s.variants.find((id) => id !== 'holdem') ?? 'omaha');
+  const [hands, setHands] = useState(s.variantHands || 10);
+  const valid = Number.isInteger(hands) && hands >= 1 && hands <= SETTINGS_LIMITS.variantHands.max;
+  const apply = (variants: VariantId[], variantHands: number, done: string) => {
+    if (tableSendHost({ cmd: 'updateSettings', patch: { variants, variantHands } })) {
+      useRoom.getState().toast(done, 'success');
+      onDone();
+    }
+  };
+  const name = variantRules(variant).name;
+  return (
+    <div className="mt-3 border-t border-line pt-3">
+      <p className="text-xs font-semibold text-ink">Change game</p>
+      <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-sm text-muted">
+        Play the next
+        <NumberInput className="w-[4.5rem]" value={hands} onChange={setHands} invalid={!valid} ariaLabel="Number of hands" />
+        hands as
+        <select className="input basis-full" value={variant} aria-label="Game" onChange={(e) => setVariant(e.target.value as VariantId)}>
+          {QUICK_GAMES.map((r) => (
+            <option key={r.id} value={r.id}>
+              {r.name}
+            </option>
+          ))}
+        </select>
+      </div>
+      <button
+        type="button"
+        className="btn btn-primary mt-2.5 w-full"
+        disabled={!valid}
+        onClick={() => apply([variant], hands, `${name} for the next ${handsText(hands)}, from the next deal.`)}
+      >
+        Play {valid ? handsText(hands) : 'hands'} of {name}
+      </button>
+      <p className="mt-1.5 text-xs text-faint">Starts with the next hand, then the table goes back to Texas Hold’em.</p>
+      <div className="mt-2.5 flex items-center justify-between gap-2">
+        {isPlainHoldem(s.variants) ? (
+          <span />
+        ) : (
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => apply(['holdem'], 0, 'Back to Texas Hold’em from the next deal.')}>
+            Back to Hold’em now
+          </button>
+        )}
+        <button
+          type="button"
+          className="text-xs font-medium text-muted underline decoration-line underline-offset-2 hover:text-ink"
+          onClick={() => {
+            onDone();
+            useUI.getState().openModal('settings');
+          }}
+        >
+          All game settings
+        </button>
+      </div>
     </div>
   );
 }
@@ -382,7 +557,7 @@ function HostControls({ view, onEnd }: { view: RoomView; onEnd: () => void }) {
   );
 }
 
-function MoreMenu({ view, onEnd }: { view: RoomView; onEnd: () => void }) {
+function MoreMenu({ view, onEnd, onRules }: { view: RoomView; onEnd: () => void; onRules: () => void }) {
   const [open, setOpen, ref] = usePopover();
   const info = statusInfo(view);
   const phase = view.phase;
@@ -451,6 +626,9 @@ function MoreMenu({ view, onEnd }: { view: RoomView; onEnd: () => void }) {
             </div>
           )}
           <div className="pt-1">
+            <button type="button" className={item} onClick={run(onRules)}>
+              <BookOpen size={16} /> How to play {variantRules(gameStatus(view).current).name}
+            </button>
             <button type="button" className={item} onClick={run(() => useUI.getState().openModal('settings'))}>
               <Settings size={16} /> Game settings
             </button>

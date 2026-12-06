@@ -1,12 +1,14 @@
-import { SETTINGS_LIMITS, blindLevelAt, blindLevels } from '@pwf/shared';
-import type { BlindLevel, BlindScheduleMode, RoomSettings, RoomView } from '@pwf/shared';
+import { SETTINGS_LIMITS, blindLevelAt, blindLevels, variantRules } from '@pwf/shared';
+import type { BetLimit, BlindLevel, BlindScheduleMode, RoomSettings, RoomView, VariantId } from '@pwf/shared';
 import clsx from 'clsx';
 import { Lock, Plus, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Modal } from '../components/Modal';
+import { VariantPicker } from '../components/VariantPicker';
 import { sendHost } from '../lib/connection';
 import { formatChips } from '../lib/format';
+import { handsText, isPlainHoldem, suggestsPotLimit } from '../lib/variants';
 import { useRoom } from '../store/room';
 import { useUI } from '../store/ui';
 import './panels.css';
@@ -42,12 +44,16 @@ function SettingsDialog({ view, onClose }: { view: RoomView; onClose: () => void
     setStart(base);
     setDraft({ ...structuredClone(base), ...edits });
   }
+  // A run of games lasts a number of hands or the whole game; the number is kept while "whole game" is on.
+  const [run, setRun] = useState<GameRun>(base.variantHands === 0 && !isPlainHoldem(base.variants) ? 'game' : 'hands');
+  const [runHands, setRunHands] = useState(base.variantHands || DEFAULT_RUN);
   const highestSeat = view.seats.reduce((max, id, i) => (id !== null ? i : max), -1);
   const errors = useMemo(() => {
     const e = validateSettings(draft);
     if (!e.maxSeats && highestSeat + 1 > draft.maxSeats) e.maxSeats = `Seat ${highestSeat + 1} is taken, so that player must move first.`;
+    if (run === 'hands' && draft.variantHands === 0 && !isPlainHoldem(draft.variants)) e.variantHands = 'At least 1 hand.';
     return e;
-  }, [draft, highestSeat]);
+  }, [draft, highestSeat, run]);
   const patch = useMemo(() => settingsPatch(base, draft), [base, draft]);
   const changed = Object.keys(patch).length;
   const valid = Object.keys(errors).length === 0;
@@ -55,6 +61,22 @@ function SettingsDialog({ view, onClose }: { view: RoomView; onClose: () => void
   const set = <K extends keyof RoomSettings>(key: K, value: RoomSettings[K]) => setDraft((d) => ({ ...d, [key]: value }));
   const setSchedule = (patch: Partial<RoomSettings['blindSchedule']>) =>
     setDraft((d) => ({ ...d, blindSchedule: { ...d.blindSchedule, ...patch } }));
+
+  const game: GameControls = {
+    run,
+    setRun: (r) => {
+      setRun(r);
+      set('variantHands', r === 'game' ? 0 : runHands);
+    },
+    setHands: (n) => {
+      setRunHands(n);
+      set('variantHands', n);
+    },
+    setVariants: (v) => {
+      // Plain Hold'em has no run; any other game starts with the run chosen above.
+      setDraft((d) => ({ ...d, variants: v, variantHands: isPlainHoldem(v) || run === 'game' ? 0 : runHands }));
+    },
+  };
 
   const save = () => {
     if (!valid || changed === 0) return;
@@ -117,9 +139,11 @@ function SettingsDialog({ view, onClose }: { view: RoomView; onClose: () => void
         </p>
       )}
 
+      <GameSection draft={draft} errors={errors} view={view} controls={game} set={set} />
+
       <fieldset
         disabled={!isHost}
-        className="min-w-0 space-y-7 [&_input:disabled]:opacity-80 [&_select:disabled]:opacity-80"
+        className="mt-7 min-w-0 space-y-7 [&_input:disabled]:opacity-80 [&_select:disabled]:opacity-80"
       >
         <Section title="Table">
           <Grid>
@@ -342,6 +366,151 @@ function SettingsDialog({ view, onClose }: { view: RoomView; onClose: () => void
       </fieldset>
     </Modal>
   );
+}
+
+type GameRun = 'hands' | 'game';
+const DEFAULT_RUN = 10;
+
+interface GameControls {
+  run: GameRun;
+  setRun: (run: GameRun) => void;
+  setHands: (hands: number) => void;
+  setVariants: (variants: VariantId[]) => void;
+}
+
+/** What is dealt, for how long, and how betting works. Kept out of the read-only fieldset so players can still open the rules. */
+function GameSection({
+  draft,
+  errors,
+  view,
+  controls,
+  set,
+}: {
+  draft: RoomSettings;
+  errors: SettingsErrors;
+  view: RoomView;
+  controls: GameControls;
+  set: <K extends keyof RoomSettings>(key: K, value: RoomSettings[K]) => void;
+}) {
+  const isHost = view.you.isHost;
+  const plain = isPlainHoldem(draft.variants);
+  const bb = view.blinds.bb;
+  const fee = draft.redrawFeeBB;
+  const potLimitGames = draft.variants.filter((id) => suggestsPotLimit([id])).map((id) => variantRules(id).name);
+  // The full list is long: it opens when the host asks for it, so the other settings stay in reach.
+  const [choosing, setChoosing] = useState(false);
+
+  return (
+    <Section title="Game">
+      <NowPlaying view={view} />
+      {choosing ? (
+        <VariantPicker value={draft.variants} onChange={controls.setVariants} />
+      ) : (
+        <>
+          <VariantPicker value={draft.variants} readOnly />
+          {isHost && (
+            <button type="button" className="btn btn-secondary btn-sm mt-2" onClick={() => setChoosing(true)}>
+              Change game
+            </button>
+          )}
+        </>
+      )}
+
+      <Grid className="mt-4">
+        {!plain && (
+          <Field
+            label="How long"
+            htmlFor="set-variantHands"
+            error={errors.variantHands}
+            help={controls.run === 'hands' ? 'Counted from when you save. Then back to Texas Hold’em.' : 'Until you change it.'}
+          >
+            {isHost ? (
+              <div className="flex gap-2">
+                <Segmented<GameRun>
+                  ariaLabel="How long to play these games"
+                  className="min-w-0 flex-1"
+                  value={controls.run}
+                  onChange={controls.setRun}
+                  options={[
+                    { value: 'hands', label: 'Hands' },
+                    { value: 'game', label: 'Whole game' },
+                  ]}
+                />
+                {controls.run === 'hands' && (
+                  <NumberInput
+                    id="set-variantHands"
+                    className="w-28 shrink-0"
+                    value={draft.variantHands}
+                    onChange={controls.setHands}
+                    invalid={Boolean(errors.variantHands)}
+                    suffix="hands"
+                  />
+                )}
+              </div>
+            ) : (
+              <p className="input bg-transparent">{draft.variantHands === 0 ? 'Whole game' : `${handsText(draft.variantHands)} in all`}</p>
+            )}
+          </Field>
+        )}
+        <Field
+          label="Betting"
+          help={
+            potLimitGames.length > 0 && draft.betLimit === 'noLimit'
+              ? `${potLimitGames.join(' and ')} ${potLimitGames.length > 1 ? 'are' : 'is'} usually played pot limit.`
+              : draft.betLimit === 'potLimit'
+                ? 'No bet or raise can be bigger than the pot.'
+                : 'Any bet up to all-in.'
+          }
+        >
+          <Segmented<BetLimit>
+            ariaLabel="Betting limit"
+            disabled={!isHost}
+            value={draft.betLimit}
+            onChange={(v) => set('betLimit', v)}
+            options={[
+              { value: 'noLimit', label: 'No limit' },
+              { value: 'potLimit', label: 'Pot limit' },
+            ]}
+          />
+        </Field>
+        {draft.variants.includes('hollywood') && (
+          <Field
+            label="Hollywood trade-in fee"
+            htmlFor="set-redrawFeeBB"
+            error={errors.redrawFeeBB}
+            help={
+              Number.isFinite(fee)
+                ? fee === 0
+                  ? 'Free. Trading in your cards costs nothing.'
+                  : `${formatChips(fee * bb)} chips at the current big blind of ${formatChips(bb)}. Goes into the pot.`
+                : undefined
+            }
+          >
+            <NumberInput
+              id="set-redrawFeeBB"
+              value={fee}
+              onChange={(v) => set('redrawFeeBB', v)}
+              invalid={Boolean(errors.redrawFeeBB)}
+              disabled={!isHost}
+              suffix="big blinds"
+            />
+          </Field>
+        )}
+      </Grid>
+    </Section>
+  );
+}
+
+/** Where the table is now: the game of this hand, what comes next and how many hands are left. */
+function NowPlaying({ view }: { view: RoomView }) {
+  const current = view.hand?.variant ?? view.variant.next;
+  const { next, handsLeft } = view.variant;
+  if (isPlainHoldem([current]) && next === current && handsLeft === null) return null;
+  const parts: string[] = [];
+  if (view.hand) parts.push(`This hand: ${variantRules(current).name}`);
+  if (!view.hand || next !== current) parts.push(`Next hand: ${variantRules(next).name}`);
+  if (handsLeft) parts.push(`${handsText(handsLeft)} left before Texas Hold’em`);
+  return <p className="mb-3 rounded-lg bg-surface-2/60 px-3 py-2 text-xs text-muted">{parts.join(' · ')}</p>;
 }
 
 function bbHint(stack: number, bb: number): string {

@@ -1,5 +1,6 @@
 import { SETTINGS_LIMITS } from '@pwf/shared';
 import type { BlindScheduleMode, RoomSettings } from '@pwf/shared';
+import { isPlainHoldem } from '../lib/variants';
 
 export type SettingsErrors = Partial<Record<string, string>>;
 
@@ -36,6 +37,11 @@ export function validateSettings(d: RoomSettings): SettingsErrors {
     });
   }
 
+  if (d.variants.length === 0) e.variants = 'Pick at least one game.';
+  // 0 plays the games until the host changes them; plain Hold'em has no run to count.
+  if (!isPlainHoldem(d.variants) && d.variantHands !== 0) checkInt(e, 'variantHands', d.variantHands, 1, L.variantHands.max);
+  if (d.variants.includes('hollywood')) checkInt(e, 'redrawFeeBB', d.redrawFeeBB, L.redrawFeeBB.min, L.redrawFeeBB.max);
+
   if (d.turnTimeSec !== 0) checkInt(e, 'turnTimeSec', d.turnTimeSec, L.turnTimeSec.min, L.turnTimeSec.max);
   checkInt(e, 'timeChips', d.timeChips, L.timeChips.min, L.timeChips.max);
   checkInt(e, 'timeChipSec', d.timeChipSec, L.timeChipSec.min, L.timeChipSec.max);
@@ -51,12 +57,15 @@ export function validateSettings(d: RoomSettings): SettingsErrors {
   return e;
 }
 
-/** Only the fields that differ from `base`. */
+/**
+ * Only the fields that differ from `base`. Lists (the games, blind levels) are
+ * compared by value and in order, and sent whole as copies of the draft.
+ */
 export function settingsPatch(base: RoomSettings, draft: RoomSettings): Partial<RoomSettings> {
   const patch: Partial<RoomSettings> = {};
   for (const key of Object.keys(draft) as (keyof RoomSettings)[]) {
     if (JSON.stringify(draft[key]) !== JSON.stringify(base[key])) {
-      (patch as Record<string, unknown>)[key] = key === 'currency' ? draft.currency.trim() : draft[key];
+      (patch as Record<string, unknown>)[key] = key === 'currency' ? draft.currency.trim() : structuredClone(draft[key]);
     }
   }
   return patch;

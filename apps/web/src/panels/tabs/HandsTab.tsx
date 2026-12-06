@@ -1,3 +1,4 @@
+import { variantRules } from '@pwf/shared';
 import type { HandSummary } from '@pwf/shared';
 import clsx from 'clsx';
 import { ChevronRight, History, Loader2 } from 'lucide-react';
@@ -75,6 +76,8 @@ export function HandsTab() {
 
 function HandRow({ hand: h, onOpen }: { hand: HandSummary; onOpen: () => void }) {
   const winners = h.winners.map((w) => w.name).join(', ');
+  // Summaries from before variants existed have none: they were Hold'em.
+  const game = variantRules(h.variant);
   return (
     <li>
       <button type="button" onClick={onOpen} className="group flex w-full items-center gap-3 px-3 py-2.5 text-left hover:bg-surface-2/60">
@@ -83,10 +86,11 @@ function HandRow({ hand: h, onOpen }: { hand: HandSummary; onOpen: () => void })
             <span className="text-sm font-semibold text-ink">
               #{h.n}
               <span className="ml-2 text-[11px] font-normal text-faint">{timeOfDay(h.endedAt)}</span>
+              {game.id !== 'holdem' && <span className="pill ml-2 py-0 text-[10.5px] font-medium">{game.name}</span>}
             </span>
             <span className="chips shrink-0 text-xs text-gold">Pot {formatChips(h.totalPot)}</span>
           </div>
-          <div className="mt-1.5 flex items-center gap-[3px]">
+          <div className="mt-1.5 flex flex-wrap items-center gap-[3px]">
             {h.board.length === 0 ? (
               <span className="text-[11px] italic text-faint">No flop</span>
             ) : (
