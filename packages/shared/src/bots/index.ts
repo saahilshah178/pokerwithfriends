@@ -1,8 +1,9 @@
 import type { BotLevel } from '../protocol';
-import { holeInfo } from './cardinfo';
+import { decideChoice } from './choices';
 import { clamp, legalize, makeEnv } from './common';
 import { easyPostflop, hardPostflop, mediumPostflop } from './postflop';
 import { easyPreflop, hardPreflop, mediumPreflop } from './preflop';
+import { startingHand } from './starting';
 import type { BotChoice, BotChoiceContext, BotContext, BotDecision, RandomInt } from './types';
 
 export * from './types';
@@ -38,7 +39,7 @@ export const BOT_NAMES: readonly string[] = [
 function decide(ctx: BotContext, randomInt: RandomInt): BotDecision {
   const e = makeEnv(ctx, randomInt);
   if (ctx.street === 'preflop' || ctx.board.length < 3) {
-    const h = holeInfo(ctx.hole);
+    const h = startingHand(ctx.variant, ctx.hole);
     if (ctx.level === 'easy') return easyPreflop(e, h);
     if (ctx.level === 'medium') return mediumPreflop(e, h);
     return hardPreflop(e, h);
@@ -62,11 +63,26 @@ export function decideBotAction(ctx: BotContext, randomInt: RandomInt): BotDecis
  * the kind asked for: `count` distinct indexes into `ctx.hole`, or a redraw flag.
  */
 export function decideBotChoice(ctx: BotChoiceContext, randomInt: RandomInt): BotChoice {
-  void randomInt;
+  try {
+    const c = decideChoice(ctx, randomInt);
+    if (isValidChoice(ctx, c)) return c;
+  } catch {
+    // fall through to the safe answer
+  }
   if (ctx.kind === 'redraw') return { kind: 'redraw', redraw: false };
-  // Placeholder: the last cards dealt.
-  const cards = ctx.hole.map((_, i) => i).slice(-Math.max(0, ctx.count));
-  return { kind: ctx.kind, cards };
+  const n = Math.max(0, Math.min(ctx.hole.length, Math.floor(ctx.count)));
+  return { kind: ctx.kind, cards: Array.from({ length: n }, (_, i) => i) };
+}
+
+function isValidChoice(ctx: BotChoiceContext, c: BotChoice): boolean {
+  if (c.kind !== ctx.kind) return false;
+  if (c.kind === 'redraw') return typeof c.redraw === 'boolean';
+  const want = Math.max(0, Math.min(ctx.hole.length, Math.floor(ctx.count)));
+  return (
+    c.cards.length === want &&
+    new Set(c.cards).size === want &&
+    c.cards.every((i) => Number.isInteger(i) && i >= 0 && i < ctx.hole.length)
+  );
 }
 
 /** How long the bot should appear to think before acting, in ms. */

@@ -1,5 +1,6 @@
-import { rangeEquity, type HoleInfo } from './cardinfo';
+import type { HoleInfo } from './cardinfo';
 import { clamp, limpers, preflopSeat, raiseTo, shove, type Env } from './common';
+import { simulatedOpps, spotEquity } from './equity';
 import type { BotDecision } from './types';
 
 const FOLD: BotDecision = { action: 'fold' };
@@ -7,6 +8,24 @@ const CHECK: BotDecision = { action: 'check' };
 const CALL: BotDecision = { action: 'call' };
 
 const foldOrCheck = (e: Env): BotDecision => (e.facing ? FOLD : CHECK);
+
+/** A share of hands to play, widened or narrowed for the game (`VariantProfile.vpip`). */
+const widen = (e: Env, frac: number): number => (e.vpip === 1 ? frac : clamp(frac * e.vpip, 0, 0.97));
+
+/**
+ * Pot-limit caps the push of a short stack at the pot, so a re-raise can
+ * follow: a hand that wanted to go all-in keeps going, and a stack that is
+ * mostly in the pot already is not given up.
+ */
+function potLimitCommitted(e: Env, h: HoleInfo, scale: number): BotDecision | null {
+  if (!e.potLimit || !e.facing) return null;
+  const startBB = (e.stack + e.ctx.myBet) / e.bb;
+  const committed = e.ctx.myBet >= 0.4 * (e.stack + e.ctx.myBet);
+  const pusher = startBB <= 12 && h.pct >= 1 - pushFrac(startBB, preflopSeat(e).pos, scale);
+  if (!committed && !pusher) return null;
+  if (h.pct < 0.3) return committed && e.call <= 0.25 * e.pot ? CALL : FOLD;
+  return pusher && e.ctx.legal.canRaise ? shove(e) : CALL;
+}
 
 /** Share of hands to shove when first in with `eb` big blinds. */
 function pushFrac(eb: number, pos: number, scale: number): number {
@@ -24,12 +43,12 @@ export function easyPreflop(e: Env, h: HoleInfo): BotDecision {
   if (r === 0) {
     if (p >= 0.93 && e.chance(0.65)) return raiseTo(e, (3 + limpers(e)) * e.bb);
     if (!e.facing) return CHECK;
-    if (p >= 0.42) return CALL;
+    if (p >= 1 - widen(e, 0.58)) return CALL;
     if (seat.blind && e.call <= e.bb && e.chance(0.5)) return CALL;
     return FOLD;
   }
   const sizeBB = e.call / e.bb;
-  let thr = 0.5 + Math.min(0.38, 0.03 * Math.max(0, sizeBB - 2));
+  let thr = 1 - widen(e, 0.5 - Math.min(0.38, 0.03 * Math.max(0, sizeBB - 2)));
   if (r >= 2) thr = Math.max(thr, 0.8);
   if (e.call >= 0.5 * e.stack) thr = Math.max(thr, 0.85);
   if (ctx.myBet > 0) thr -= 0.08;
@@ -46,6 +65,10 @@ export function mediumPreflop(e: Env, h: HoleInfo): BotDecision {
   const p = h.pct;
   const seat = preflopSeat(e);
   const lp = limpers(e);
+  if (r > 0) {
+    const pc = potLimitCommitted(e, h, 0.8);
+    if (pc) return pc;
+  }
 
   if (r === 0) {
     if (e.eb <= 9 && !(seat.bbSeat && !e.facing)) {
@@ -58,13 +81,14 @@ export function mediumPreflop(e: Env, h: HoleInfo): BotDecision {
     else if (seat.sb) openFrac = 0.4;
     else openFrac = 0.14 + 0.24 * seat.pos + (10 - e.n) * 0.02;
     if (lp > 0) openFrac *= 0.8;
+    openFrac = widen(e, openFrac);
     if (p >= 1 - openFrac) {
       if (seat.bbSeat && !e.facing && !e.chance(0.8)) return CHECK;
       const base = e.between(25, 32) / 10;
       return raiseTo(e, (base + lp) * e.bb);
     }
     if (!e.facing) return CHECK;
-    if ((seat.blind && e.call <= e.bb && p >= 0.45) || (seat.sb && p >= 0.4)) return CALL;
+    if ((seat.blind && e.call <= e.bb && p >= 1 - widen(e, 0.55)) || (seat.sb && p >= 1 - widen(e, 0.6))) return CALL;
     return FOLD;
   }
 
@@ -75,7 +99,7 @@ export function mediumPreflop(e: Env, h: HoleInfo): BotDecision {
     if (p >= 0.965 && e.chance(0.9)) return raiseTo(e, ctx.currentBet * (seat.pos > 0.5 ? 3 : 3.6));
     let callFrac = (seat.blind ? 0.22 : 0.06 + 0.1 * seat.pos) * sizeAdj;
     if (commit) callFrac = Math.min(callFrac, 0.1);
-    return p >= 1 - callFrac ? CALL : FOLD;
+    return p >= 1 - widen(e, callFrac) ? CALL : FOLD;
   }
   if (p >= 0.985) return e.chance(0.8) ? raiseTo(e, ctx.currentBet * 2.4) : CALL;
   return p >= 0.955 && e.call <= 0.4 * e.stack ? CALL : FOLD;
@@ -101,6 +125,10 @@ export function hardPreflop(e: Env, h: HoleInfo): BotDecision {
   const seat = preflopSeat(e);
   const lp = limpers(e);
   const openBB = ctx.currentBet / e.bb;
+  if (r > 0) {
+    const pc = potLimitCommitted(e, h, 1);
+    if (pc) return pc;
+  }
 
   if (r === 0) {
     if (e.eb <= 12 && !(seat.bbSeat && !e.facing)) {
@@ -115,6 +143,7 @@ export function hardPreflop(e: Env, h: HoleInfo): BotDecision {
     else if (seat.sb) openFrac = 0.55;
     else openFrac = 0.12 + 0.3 * seat.pos + (10 - e.n) * 0.025;
     if (lp > 0) openFrac = openFrac * 0.85 + 0.03;
+    openFrac = widen(e, openFrac);
     const edge = p - (1 - openFrac);
     if (edge >= 0 && (edge > 0.05 || e.chance(0.7))) {
       if (seat.bbSeat && !e.facing && !e.chance(0.65)) return CHECK;
@@ -132,8 +161,8 @@ export function hardPreflop(e: Env, h: HoleInfo): BotDecision {
   const width = r >= 2 ? 0.09 : clamp(0.26 - 0.008 * openBB, 0.12, 0.26);
   if (shoveish) {
     if (p >= 0.985 && ctx.legal.canRaise && e.chance(0.75)) return shove(e);
-    const eq = rangeEquity(ctx.hole, [], Math.min(e.opps, 2), 160, e.rnd, 1 - width);
-    const need = e.potOdds + 0.02 + (e.opps > 1 ? 0.03 : 0);
+    const eq = spotEquity(e, simulatedOpps(e, 2), 160, 1 - width).eq;
+    const need = e.potOdds + 0.02 + (e.opps > 1 ? 0.03 : 0) + e.profile.eqOffset;
     return eq > need ? CALL : FOLD;
   }
   const sizeAdj = clamp(3 / Math.max(2, openBB), 0.35, 1.1);
@@ -151,7 +180,7 @@ export function hardPreflop(e: Env, h: HoleInfo): BotDecision {
     else callFrac = (0.06 + 0.11 * seat.pos) * sizeAdj;
     if (h.pair && e.call <= e.stack / 15) return CALL; // set mining
     if (e.opps >= 2) callFrac += 0.03; // overcalls and squeezes: a better price
-    const edge = p - (1 - callFrac);
+    const edge = p - (1 - widen(e, callFrac));
     return edge >= 0 && (edge > 0.04 || e.chance(0.65)) ? CALL : FOLD;
   }
   if (p >= 0.985) return raiseTo(e, ctx.currentBet * 2.3);
