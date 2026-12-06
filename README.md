@@ -1,6 +1,6 @@
 # Poker with Friends
 
-Private No-Limit Texas Hold'em tables for you and your friends. Create a room, share the link, play. No accounts and nothing to install.
+Private poker tables for you and your friends: Texas Hold'em and eleven other games built on it. Create a room, share the link, play. No accounts and nothing to install.
 
 Live at **https://pokerwithfriends.vercel.app**
 
@@ -17,6 +17,7 @@ Live at **https://pokerwithfriends.vercel.app**
 
 **For the host only** (players cannot change any of this)
 
+- The game: Texas Hold'em, another game, or a mix that changes every hand, for the whole session or only for the next N hands (see [Games](#games)). No-limit or pot-limit betting.
 - Starting stack, seats (2–10), small blind, big blind, ante (classic or big-blind ante).
 - Blind increases: every N hands, orbits or minutes, growing by a multiplier for ever, or following a custom level list. Jump to any level by hand.
 - Turn timer per decision (or no limit), time chips per player (default 2 for the whole game) and how many seconds each one adds.
@@ -31,11 +32,33 @@ With restocks off the game is an elimination game: it ends by itself when one pl
 
 Names are fixed once a player has joined a table.
 
+## Games
+
+The host picks the game before creating the table, in the settings, or from the game badge in the top bar ("play the next 10 hands as Omaha"). A change starts with the next deal. With a hand count the table goes back to no-limit Texas Hold'em by itself when the count is used up. With several games chosen the table deals them in turn, one hand each. Every game shows its rules at the table, and the bots play all of them.
+
+| Game | What is different from Texas Hold'em |
+| --- | --- |
+| Texas Hold'em | Two hole cards, five on the board. |
+| Omaha | Four hole cards. A hand uses exactly two of them and exactly three from the board. |
+| Crazy Pineapple | Three hole cards. Everyone throws one away after the flop betting. |
+| Red River | A red river card (heart or diamond) is followed by another community card and another betting round, up to three extra cards. |
+| Irish Poker | Four hole cards. Everyone throws two away after the flop betting, then it is Hold'em. |
+| Face-Up Hold'em | Before the first bet everyone picks one hole card to turn face up for the whole hand. |
+| Hollywood Hold'em | Before the first bet everyone may shuffle both hole cards back into the deck and get two new ones, for a fee into the pot that the host sets (1 big blind by default, or free). |
+| Pineapple | Three hole cards. Everyone throws one away before the flop. |
+| Lazy Pineapple | Three hole cards kept to the end. A hand uses at most two of them. |
+| Big O | Omaha with five hole cards. At most nine players. |
+| Short Deck | 36 cards (no 2–5). A flush beats a full house and A-6-7-8-9 is a straight. |
+| Double Board | Two boards are dealt and each one wins half of every pot. |
+
+Discards, face-up cards and redraws are chosen by everyone at the same time, stay hidden until all are in, and fall back to a default when the timer runs out. Running it twice is offered wherever the game and the remaining deck allow it (not in Red River or Double Board). The 7-2 bounty applies to the two-card games played with a full deck.
+
 ## How it is built
 
 ```
 packages/shared   Wire contract, settings, blind schedule, and all game logic
-  src/engine        One hand of Hold'em as a pure state machine (evaluator, side pots, run it twice …)
+  src/variants.ts   Every game as data (hole cards, discards, deck, boards …) and in words
+  src/engine        One hand of any game as a pure state machine (evaluator, side pots, choice phases, run it twice …)
   src/room          The whole table: seats, timers, blinds, host commands, ledger, history, views
   src/bots          Bot decisions
 apps/server       Cloudflare Worker + one Durable Object per room (WebSockets, storage, alarms)
