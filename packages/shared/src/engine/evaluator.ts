@@ -104,6 +104,13 @@ const STRAIGHT_TOP = straightTable(false);
 /** Same for the short deck, where A-6-7-8-9 (top index 7, the nine) is the lowest straight. */
 const STRAIGHT_TOP_SHORT = straightTable(true);
 
+/** `packTop(mask, 5, 16)` for every 13-bit rank mask (the ranks of five different cards). */
+const TOP5: Int32Array = (() => {
+  const t = new Int32Array(8192);
+  for (let m = 0; m < 8192; m++) t[m] = packTop(m, 5, 16);
+  return t;
+})();
+
 /** Short-deck strength of each category: a flush (5) beats a full house (6). */
 const SHORT_ORDER = [0, 1, 2, 3, 4, 6, 5, 7, 8];
 
@@ -230,6 +237,38 @@ export function evaluateCodes(codes: ArrayLike<number>, n: number = codes.length
 }
 
 const scratch5 = new Int32Array(5);
+
+/** Value of five cards (given by rank index) of which at least two share a rank: no straight or flush possible. */
+function pairedValue(a: number, b: number, c: number, d: number, e: number, short: boolean): number {
+  let s1 = 0;
+  let s2 = 0;
+  let s3 = 0;
+  let s4 = 0;
+  for (let i = 0; i < 5; i++) {
+    const bit = 1 << (i === 0 ? a : i === 1 ? b : i === 2 ? c : i === 3 ? d : e);
+    if (s3 & bit) s4 |= bit;
+    else if (s2 & bit) s3 |= bit;
+    else if (s1 & bit) s2 |= bit;
+    else s1 |= bit;
+  }
+  if (s4) {
+    const q = highBit(s4);
+    return make(7, (q << 16) | packTop(s1 & ~(1 << q), 1, 12), short);
+  }
+  const pairsOnly = s2 & ~s3;
+  if (s3) {
+    const t = highBit(s3);
+    if (pairsOnly) return make(6, (t << 16) | (highBit(pairsOnly) << 12), short);
+    return make(3, (t << 16) | packTop(s1 & ~(1 << t), 2, 12), short);
+  }
+  const p1 = highBit(pairsOnly);
+  const restPairs = pairsOnly & ~(1 << p1);
+  if (restPairs) {
+    const p2 = highBit(restPairs);
+    return make(2, (p1 << 16) | (p2 << 12) | packTop(s1 & ~(1 << p1) & ~(1 << p2), 1, 8), short);
+  }
+  return make(1, (p1 << 16) | packTop(s1 & ~(1 << p1), 3, 12), short);
+}
 
 /** Value of exactly five card codes. Faster than `evaluateCodes` for the many combinations of Omaha. */
 export function evaluate5(a: number, b: number, c: number, d: number, e: number, deck: DeckKind = 'full'): number {
@@ -470,23 +509,75 @@ export function variantEvaluator(variant: VariantId | VariantRules): CodeEvaluat
       return best;
     };
   }
+  // Exactly two: every hole pair with every board triple. Rank bits, their
+  // sum (equal to the OR exactly when the ranks differ) and the common suit
+  // (-1 if mixed) are precomputed per pair and per triple, so most of the
+  // up to 100 combinations cost a few integer operations and one table look-up.
+  const short = deck === 'short';
+  const table = short ? STRAIGHT_TOP_SHORT : STRAIGHT_TOP;
+  const pBits = new Int32Array(64);
+  const pSum = new Int32Array(64);
+  const pSuit = new Int32Array(64);
+  const pA = new Int32Array(64);
+  const pB = new Int32Array(64);
+  const tBits = new Int32Array(64);
+  const tSum = new Int32Array(64);
+  const tSuit = new Int32Array(64);
+  const tA = new Int32Array(64);
+  const tB = new Int32Array(64);
+  const tC = new Int32Array(64);
   return (hole, nh, board, nb) => {
     if (nb < 3 || nh < 2) return -1;
-    let best = -1;
+    let np = 0;
+    for (let i = 0; i < nh; i++) {
+      const a = hole[i]!;
+      for (let j = i + 1; j < nh; j++) {
+        const b = hole[j]!;
+        const ba = 1 << (a >> 2);
+        const bb = 1 << (b >> 2);
+        pBits[np] = ba | bb;
+        pSum[np] = ba + bb;
+        pSuit[np] = (a & 3) === (b & 3) ? a & 3 : -1;
+        pA[np] = a;
+        pB[np] = b;
+        np++;
+      }
+    }
+    let nt = 0;
     for (let x = 0; x < nb; x++) {
       const c = board[x]!;
       for (let y = x + 1; y < nb; y++) {
         const d = board[y]!;
         for (let z = y + 1; z < nb; z++) {
           const e = board[z]!;
-          for (let i = 0; i < nh; i++) {
-            const a = hole[i]!;
-            for (let j = i + 1; j < nh; j++) {
-              const v = evaluate5(a, hole[j]!, c, d, e, deck);
-              if (v > best) best = v;
-            }
-          }
+          const bc = 1 << (c >> 2);
+          const bd = 1 << (d >> 2);
+          const be = 1 << (e >> 2);
+          tBits[nt] = bc | bd | be;
+          tSum[nt] = bc + bd + be;
+          tSuit[nt] = (c & 3) === (d & 3) && (c & 3) === (e & 3) ? c & 3 : -1;
+          tA[nt] = c;
+          tB[nt] = d;
+          tC[nt] = e;
+          nt++;
         }
+      }
+    }
+    let best = -1;
+    for (let t = 0; t < nt; t++) {
+      const tb = tBits[t]!;
+      const ts = tSum[t]!;
+      const tsu = tSuit[t]!;
+      for (let p = 0; p < np; p++) {
+        const m = tb | pBits[p]!;
+        let v: number;
+        if (ts + pSum[p]! === m) {
+          // Five different ranks.
+          const st = table[m]!;
+          if (tsu >= 0 && tsu === pSuit[p]) v = st >= 0 ? make(8, st << 16, short) : make(5, TOP5[m]!, short);
+          else v = st >= 0 ? make(4, st << 16, short) : make(0, TOP5[m]!, short);
+        } else v = pairedValue(pA[p]! >> 2, pB[p]! >> 2, tA[t]! >> 2, tB[t]! >> 2, tC[t]! >> 2, short);
+        if (v > best) best = v;
       }
     }
     return best;

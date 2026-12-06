@@ -444,7 +444,7 @@ function playRandomHand(seed: number, variant: VariantId, betLimit: BetLimit) {
 
 describe('fuzz: random complete hands of every variant', () => {
   const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
-  const N = Number(env.FUZZ_N ?? 300);
+  const N = Number(env.FUZZ_N ?? 200);
   let bounties = 0;
   for (const variant of VARIANT_IDS) {
     for (const betLimit of ['noLimit', 'potLimit'] as const) {

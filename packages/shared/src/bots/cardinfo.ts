@@ -1,11 +1,36 @@
 import type { Card } from '../cards';
-import { cardCode, evaluateCodes } from '../engine';
-import type { RandomInt } from './types';
+import { cardCode, createDeck, evaluateCodes, valueCategory, variantEvaluator, type CodeEvaluator } from '../engine';
+import { variantRules, type VariantId, type VariantRules } from '../variants';
+import { variantProfile } from './profile';
 
 /** Rank index 0 (deuce) … 12 (ace) of a card code. */
 export const rankOf = (code: number): number => code >> 2;
 /** Suit index 0…3 of a card code. */
 export const suitOf = (code: number): number => code & 3;
+
+const evaluators = new Map<VariantId, CodeEvaluator>();
+
+/** The engine's allocation-free evaluator for a variant, made once and shared. */
+export function evaluatorFor(variant: VariantId): CodeEvaluator {
+  let ev = evaluators.get(variant);
+  if (!ev) {
+    ev = variantEvaluator(variant);
+    evaluators.set(variant, ev);
+  }
+  return ev;
+}
+
+const deckCodes = new Map<string, Int32Array>();
+
+/** Card codes of the variant's deck (52 cards, or the 36 of the short deck). */
+export function deckOf(rules: VariantRules): Int32Array {
+  let d = deckCodes.get(rules.deck);
+  if (!d) {
+    d = Int32Array.from(createDeck(rules.deck).map(cardCode));
+    deckCodes.set(rules.deck, d);
+  }
+  return d;
+}
 
 // ───────────────────────── Preflop hand strength ─────────────────────────
 
@@ -35,13 +60,37 @@ function chenScore(a: number, b: number): number {
   return s + (hi === lo ? 0.5 : 0) + 0.02 * hi + 0.002 * lo;
 }
 
-/** Percentile (0 = worst, 1 = best) of every two-card combination, indexed `a * 52 + b`. */
-let pctTable: Float32Array | null = null;
+/**
+ * Chen score shifted for the 36-card deck (strategy research, section 5):
+ * the six is the lowest card, A-6 is connected (A-6-7-8-9 is a straight),
+ * gaps cost less because straights are common, pairs are worth more (sets
+ * come far more often), and offsuit hands without a broadway card lose a
+ * point.
+ */
+function shortChenScore(a: number, b: number): number {
+  const hi = Math.max(rankOf(a), rankOf(b));
+  const lo = Math.min(rankOf(a), rankOf(b));
+  const suited = suitOf(a) === suitOf(b);
+  const pts = (r: number) => (r >= 9 ? chenPoints(r) : (r - 2) / 2);
+  let s = pts(hi);
+  if (hi === lo) {
+    s = Math.max(7, s * 2);
+  } else {
+    if (suited) s += 2;
+    let gap = hi - lo - 1;
+    if (hi === 12) gap = Math.min(gap, lo - 4); // the ace below the six
+    s -= gap <= 0 ? 0 : gap === 1 ? 1 : gap === 2 ? 2 : 3;
+    if (gap <= 1 && hi < 10) s += 1;
+    if (!suited && hi < 8) s -= 1;
+  }
+  s = Math.ceil(s);
+  return s + (hi === lo ? 0.5 : 0) + 0.02 * hi + 0.002 * lo;
+}
 
-function table(): Float32Array {
-  if (pctTable) return pctTable;
+/** Percentile (0 = worst, 1 = best) of every two-card combination of a deck, indexed `a * 52 + b`. */
+function percentileTable(codes: Int32Array, score: (a: number, b: number) => number): Float32Array {
   const combos: { a: number; b: number; s: number }[] = [];
-  for (let a = 0; a < 52; a++) for (let b = a + 1; b < 52; b++) combos.push({ a, b, s: chenScore(a, b) });
+  for (let i = 0; i < codes.length; i++) for (let j = i + 1; j < codes.length; j++) combos.push({ a: codes[i]!, b: codes[j]!, s: score(codes[i]!, codes[j]!) });
   const sorted = combos.map((c) => c.s).sort((x, y) => x - y);
   const t = new Float32Array(52 * 52);
   for (const c of combos) {
@@ -58,18 +107,27 @@ function table(): Float32Array {
     t[c.a * 52 + c.b] = p;
     t[c.b * 52 + c.a] = p;
   }
-  pctTable = t;
   return t;
 }
 
-/** Preflop percentile of a pair of card codes: share of all starting hands it beats (ties count half). */
+let fullTable: Float32Array | null = null;
+let shortTable: Float32Array | null = null;
+
+/** Two-card percentiles for the deck: Hold'em's, or the short deck's own ranking of its 630 hands. */
+export function pairTableFor(deck: 'full' | 'short'): Float32Array {
+  if (deck === 'short') return (shortTable ??= percentileTable(deckOf(variantRules('shortDeck')), shortChenScore));
+  return (fullTable ??= percentileTable(deckOf(variantRules('holdem')), chenScore));
+}
+
+/** Preflop percentile of a pair of card codes in Hold'em: share of all starting hands it beats (ties count half). */
 export function pctOfCodes(a: number, b: number): number {
-  return table()[a * 52 + b]!;
+  return pairTableFor('full')[a * 52 + b]!;
 }
 
 export interface HoleInfo {
-  /** 0 (worst) … 1 (best). */
+  /** 0 (worst) … 1 (best) among the starting hands of the game. */
   pct: number;
+  /** The features below describe the best two cards of the hand. */
   pair: boolean;
   suited: boolean;
   hi: number;
@@ -77,12 +135,11 @@ export interface HoleInfo {
   gap: number;
 }
 
-export function holeInfo(hole: readonly [Card, Card]): HoleInfo {
-  const a = cardCode(hole[0]);
-  const b = cardCode(hole[1]);
+/** Features of two card codes, with `pct` from `table`. */
+export function twoCardInfo(a: number, b: number, table: Float32Array): HoleInfo {
   const hi = Math.max(rankOf(a), rankOf(b));
   const lo = Math.min(rankOf(a), rankOf(b));
-  return { pct: pctOfCodes(a, b), pair: hi === lo, suited: suitOf(a) === suitOf(b), hi, lo, gap: hi - lo - 1 };
+  return { pct: table[a * 52 + b]!, pair: hi === lo, suited: suitOf(a) === suitOf(b), hi, lo, gap: hi - lo - 1 };
 }
 
 // ───────────────────────── Board texture and made hands ─────────────────────────
@@ -117,164 +174,119 @@ export function boardWetness(board: readonly Card[]): number {
 }
 
 export interface MadeHand {
-  /** Hand category 0 (high card) … 8 (straight flush) from the evaluator. */
+  /** Hand category 0 (high card) … 8 (straight flush). */
   category: number;
   /**
    * 0 nothing (or the board plays), 1 weak pair, 2 top pair or overpair,
-   * 3 two pair, 4 trips or better.
+   * 3 two pair, 4 trips or better. In the Omaha family every class needs one
+   * category more (4 = a straight or better), because hands run that much
+   * stronger there.
    */
   cls: 0 | 1 | 2 | 3 | 4;
-  /** Unseen cards that would give the hand a straight or flush it lacks now (flop and turn only). */
+  /** Unseen cards that would give the hand a straight or flush it lacks now (only while cards are to come). */
   drawOuts: number;
+  /** One of those outs makes the best possible flush. */
+  nutFlushDraw: boolean;
 }
 
-const buf = new Int32Array(8);
+const holeBuf = new Int32Array(5);
+const pairBuf = new Int32Array(2);
+const boardBuf = new Int32Array(9);
 
-export function madeHand(hole: readonly [Card, Card], board: readonly Card[], wantOuts: boolean): MadeHand {
-  const h0 = cardCode(hole[0]);
-  const h1 = cardCode(hole[1]);
-  let n = 0;
-  buf[n++] = h0;
-  buf[n++] = h1;
-  const bc: number[] = [];
-  for (const c of board) {
-    const code = cardCode(c);
-    bc.push(code);
-    buf[n++] = code;
-  }
-  const v = evaluateCodes(buf, n);
-  const category = v >> 20;
-  let cls: 0 | 1 | 2 | 3 | 4 = 0;
-  if (board.length >= 3) {
-    const bv = evaluateCodes(bc, bc.length);
-    const r0 = rankOf(h0);
-    const r1 = rankOf(h1);
-    const boardMax = Math.max(...bc.map(rankOf));
-    if (v !== bv) {
-      if (category >= 3) cls = 4;
-      else if (category === 2) {
-        const p1 = (v >> 16) & 0xf;
-        const p2 = (v >> 12) & 0xf;
-        cls = r0 === p1 || r1 === p1 || r0 === p2 || r1 === p2 ? 3 : 0;
-      } else if (category === 1) {
-        const p = (v >> 16) & 0xf;
-        if (r0 === p || r1 === p) cls = p >= boardMax ? 2 : 1;
-      }
+/**
+ * Value of `nh` hole codes in `holeBuf` on the first `nb` codes of `boardBuf`.
+ * With `twoOf` the hand is judged by its best two cards, as it will be once
+ * the coming discard is made.
+ */
+function heroValue(ev: CodeEvaluator, nh: number, nb: number, twoOf: boolean): number {
+  if (!twoOf || nh <= 2) return ev(holeBuf, nh, boardBuf, nb);
+  let best = -1;
+  for (let i = 0; i < nh; i++) {
+    for (let j = i + 1; j < nh; j++) {
+      pairBuf[0] = holeBuf[i]!;
+      pairBuf[1] = holeBuf[j]!;
+      const v = ev(pairBuf, 2, boardBuf, nb);
+      if (v > best) best = v;
     }
-  } else {
+  }
+  return best;
+}
+
+/**
+ * The made hand of `hole` on `board` under the variant's rules, and its
+ * draws when `wantOuts` (the caller knows whether more cards are coming).
+ * `twoOf`: a discard down to two cards is still to come on this board.
+ */
+export function madeHand(variant: VariantId, hole: readonly Card[], board: readonly Card[], wantOuts: boolean, twoOf = false): MadeHand {
+  const rules = variantRules(variant);
+  const ev = evaluatorFor(variant);
+  const deck = rules.deck;
+  const exactlyTwo = rules.holeUse === 'exactlyTwo';
+  const nh = Math.min(hole.length, 5);
+  const nb = Math.min(board.length, 8);
+  for (let i = 0; i < nh; i++) holeBuf[i] = cardCode(hole[i]!);
+  for (let i = 0; i < nb; i++) boardBuf[i] = cardCode(board[i]!);
+  const v = heroValue(ev, nh, nb, twoOf);
+  const category = v < 0 ? 0 : valueCategory(v);
+  let cls: 0 | 1 | 2 | 3 | 4 = 0;
+  let holeMask = 0;
+  for (let i = 0; i < nh; i++) holeMask |= 1 << rankOf(holeBuf[i]!);
+  const usesHole = (r: number) => (holeMask & (1 << r)) !== 0;
+  if (nb >= 3 && v >= 0) {
+    const bv = evaluateCodes(boardBuf, nb, deck);
+    let boardMax = 0;
+    for (let i = 0; i < nb; i++) boardMax = Math.max(boardMax, rankOf(boardBuf[i]!));
+    // With exactly two hole cards only three board cards play: two pair on the board counts as one.
+    const bcat = valueCategory(bv);
+    const improved = exactlyTwo ? category > (bcat >= 3 ? 3 : bcat === 2 ? 1 : bcat) : v !== bv;
+    if (improved) {
+      const p1 = (v >> 16) & 0xf;
+      const p2 = (v >> 12) & 0xf;
+      if (variantProfile(variant).nutGame) {
+        if (category >= 4) cls = 4;
+        else if (category === 3) cls = 3;
+        else if (category === 2) cls = usesHole(p1) || usesHole(p2) ? 2 : 0;
+        else if (category === 1) cls = usesHole(p1) && p1 >= boardMax ? 1 : 0;
+      } else if (category >= 3) cls = 4;
+      else if (category === 2) cls = usesHole(p1) || usesHole(p2) ? 3 : 0;
+      else if (category === 1 && usesHole(p1)) cls = p1 >= boardMax ? 2 : 1;
+    }
+  } else if (nb < 3) {
     cls = category >= 1 ? 2 : 0;
   }
   let drawOuts = 0;
-  if (wantOuts && board.length >= 3 && board.length <= 4 && category < 4) {
-    const used = new Set<number>(bc);
-    used.add(h0);
-    used.add(h1);
-    for (let c = 0; c < 52; c++) {
-      if (used.has(c)) continue;
-      buf[n] = c;
-      const c2 = evaluateCodes(buf, n + 1) >> 20;
-      if (c2 === 4 || c2 === 5 || c2 === 8) {
-        // only count it when the board alone (plus the card) does not already make it
-        bc.push(c);
-        const bcat = evaluateCodes(bc, bc.length) >> 20;
-        bc.pop();
-        if (bcat < c2) drawOuts++;
-      }
+  let nutFlushDraw = false;
+  if (wantOuts && nb >= 3 && nb < 8 && category < 4) {
+    const used = new Uint8Array(52);
+    for (let i = 0; i < nh; i++) used[holeBuf[i]!] = 1;
+    for (let i = 0; i < nb; i++) used[boardBuf[i]!] = 1;
+    const codes = deckOf(rules);
+    for (let k = 0; k < codes.length; k++) {
+      const c = codes[k]!;
+      if (used[c]) continue;
+      boardBuf[nb] = c;
+      const nv = heroValue(ev, nh, nb + 1, twoOf);
+      const ncat = valueCategory(nv);
+      if (ncat !== 4 && ncat !== 5 && ncat !== 8) continue;
+      // only count it when the board alone (plus the card) does not already make it
+      if (!exactlyTwo && valueCategory(evaluateCodes(boardBuf, nb + 1, deck)) >= ncat) continue;
+      drawOuts++;
+      if (ncat >= 5 && !nutFlushDraw) nutFlushDraw = holdsTopOfSuit(suitOf(c), nh, nb, codes);
     }
   }
-  return { category, cls, drawOuts };
+  return { category, cls, drawOuts, nutFlushDraw };
 }
 
-// ───────────────────────── Monte Carlo equity ─────────────────────────
-
-const dk = new Int32Array(52);
-const heroBuf = new Int32Array(7);
-const oppBuf = new Int32Array(7);
-
-/**
- * Equity of `hole` on `board` against `opps` random opponents whose starting
- * hands are at least `minPct` (preflop percentile). Samples are cheap: keep
- * them to a few hundred.
- */
-export function rangeEquity(
-  hole: readonly [Card, Card],
-  board: readonly Card[],
-  opps: number,
-  samples: number,
-  randomInt: RandomInt,
-  minPct: number,
-  /** Chance (0–1) of rejecting an opponent hand that has not improved on the current board: models a range that bet. */
-  airReject = 0,
-): number {
-  const h0 = cardCode(hole[0]);
-  const h1 = cardCode(hole[1]);
-  const bc = board.map(cardCode);
-  const used = new Uint8Array(52);
-  used[h0] = 1;
-  used[h1] = 1;
-  for (const c of bc) used[c] = 1;
-  let n = 0;
-  for (let c = 0; c < 52; c++) if (!used[c]) dk[n++] = c;
-  const need = 5 - bc.length;
-  if (opps < 1) return 1;
-  if (need < 0 || n < opps * 2 + need) return 0.5;
-  const t = table();
-  heroBuf[0] = h0;
-  heroBuf[1] = h1;
-  for (let i = 0; i < bc.length; i++) {
-    heroBuf[2 + i] = bc[i]!;
-    oppBuf[2 + i] = bc[i]!;
+/** The hand holds the highest card of `suit` that is not on the board (codes of a suit rise with the rank). */
+function holdsTopOfSuit(suit: number, nh: number, nb: number, codes: Int32Array): boolean {
+  let top = -1;
+  for (let k = 0; k < codes.length; k++) {
+    const c = codes[k]!;
+    if (suitOf(c) !== suit || c <= top) continue;
+    let onBoard = false;
+    for (let i = 0; i < nb; i++) if (boardBuf[i] === c) onBoard = true;
+    if (!onBoard) top = c;
   }
-  const oppHands = new Int32Array(opps * 2);
-  const boardCat = bc.length >= 3 && airReject > 0 ? evaluateCodes(bc, bc.length) >> 20 : -1;
-  let total = 0;
-  for (let s = 0; s < samples; s++) {
-    let pos = 0;
-    for (let o = 0; o < opps; o++) {
-      for (let attempt = 0; attempt < 6; attempt++) {
-        const i = pos + randomInt(n - pos);
-        const tmp = dk[pos]!;
-        dk[pos] = dk[i]!;
-        dk[i] = tmp;
-        const j = pos + 1 + randomInt(n - pos - 1);
-        const tmp2 = dk[pos + 1]!;
-        dk[pos + 1] = dk[j]!;
-        dk[j] = tmp2;
-        if (minPct > 0 && t[dk[pos]! * 52 + dk[pos + 1]!]! < minPct) continue;
-        if (boardCat >= 0) {
-          oppBuf[0] = dk[pos]!;
-          oppBuf[1] = dk[pos + 1]!;
-          if (evaluateCodes(oppBuf, 2 + bc.length) >> 20 <= boardCat && randomInt(1000) < airReject * 1000) continue;
-        }
-        break;
-      }
-      oppHands[o * 2] = dk[pos]!;
-      oppHands[o * 2 + 1] = dk[pos + 1]!;
-      pos += 2;
-    }
-    for (let k = 0; k < need; k++) {
-      const i = pos + randomInt(n - pos);
-      const tmp = dk[pos]!;
-      dk[pos] = dk[i]!;
-      dk[i] = tmp;
-      heroBuf[2 + bc.length + k] = dk[pos]!;
-      oppBuf[2 + bc.length + k] = dk[pos]!;
-      pos++;
-    }
-    const hv = evaluateCodes(heroBuf, 7);
-    let beaten = false;
-    let ties = 0;
-    for (let o = 0; o < opps; o++) {
-      oppBuf[0] = oppHands[o * 2]!;
-      oppBuf[1] = oppHands[o * 2 + 1]!;
-      const ov = evaluateCodes(oppBuf, 7);
-      if (ov > hv) {
-        beaten = true;
-        break;
-      }
-      if (ov === hv) ties++;
-    }
-    if (!beaten) total += 1 / (ties + 1);
-  }
-  return total / samples;
+  for (let i = 0; i < nh; i++) if (holeBuf[i] === top) return true;
+  return false;
 }
