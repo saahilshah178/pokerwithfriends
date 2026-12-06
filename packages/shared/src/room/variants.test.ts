@@ -474,6 +474,7 @@ describe('bots in choice phases', () => {
         const ctx = botContext(st, w.seat, 'easy')!;
         const me = st.seats.find((x) => x.seat === w.seat)!;
         expect(ctx.hole).toEqual(me.cards);
+        expect(ctx.holeShown).toEqual(me.shown);
         const opponents = st.seats.filter((x) => !x.folded && x !== me);
         expect(ctx.opponentsShown).toEqual(opponents.map((x) => x.cards.filter((_, k) => x.shown[k])));
       }

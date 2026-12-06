@@ -459,6 +459,7 @@ export function botContext(st: HandState, seat: number, level: BotLevel): BotCon
     variant: st.variant,
     betLimit: st.options.betLimit,
     hole: me.cards.slice(),
+    holeShown: me.shown.slice(),
     board: (st.boards[0] ?? []).slice(),
     boards: st.boards.map((b) => b.slice()),
     street: st.street,
