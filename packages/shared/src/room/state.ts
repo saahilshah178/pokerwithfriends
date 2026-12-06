@@ -71,13 +71,21 @@ export interface LiveHand {
   level: number;
   /** Display names at the deal, for the hand record. */
   names: Record<string, string>;
-  /** Decision deadline of the human to act, or null. */
+  /**
+   * Decision deadline of the human to act, or of every undecided seat in a
+   * choice phase; null when there is none.
+   */
   deadline: number | null;
   totalMs: number | null;
-  /** The deadline is the disconnected-player fallback (no turn timer). */
+  /**
+   * The deadline is the disconnected-player fallback (no turn timer). In a
+   * choice phase it then only applies to the pending players who are offline.
+   */
   fallback: boolean;
   /** When the bot to act makes its move. */
   botAt: number | null;
+  /** In a choice phase: when each undecided bot gives its answer. */
+  botChoices: { seat: number; at: number }[];
   /** When to call `advance`. */
   advanceAt: number | null;
   /** Run-it-twice vote deadline. */
@@ -126,6 +134,12 @@ export interface RoomState {
   dealNotBefore: number;
   /** Button of the previous hand of this game. */
   buttonSeat: number | null;
+  /**
+   * Hands dealt since `settings.variants` or `settings.variantHands` last
+   * changed (or the game restarted). The next hand is dealt as
+   * `variants[variantDealt % variants.length]`.
+   */
+  variantDealt: number;
   blinds: BlindProgress;
   stats: Record<string, PlayerStats>;
   result: GameResult | null;
@@ -219,6 +233,7 @@ export function initialState(code: string, settings: RoomSettings, now: number):
     nextHandAt: null,
     dealNotBefore: 0,
     buttonSeat: null,
+    variantDealt: 0,
     blinds: emptyBlindProgress(),
     stats: {},
     result: null,

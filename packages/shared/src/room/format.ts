@@ -1,6 +1,7 @@
-/** Text helpers: chips, names and settings changes in plain words. */
+/** Text helpers: chips, names, games and settings changes in plain words. */
 import type { RoomSettings } from '../protocol';
 import { MAX_NAME_LENGTH } from '../protocol';
+import { variantRules, type VariantId } from '../variants';
 
 /** 1234567 → "1,234,567" without depending on the runtime's locale data. */
 export function fmtChips(n: number): string {
@@ -31,6 +32,37 @@ export function cleanName(raw: unknown): string {
     .trim();
 }
 
+// ───────── Games ─────────
+
+/** A game's name as players read it, typographic apostrophe included ("Texas Hold’em"). */
+export function gameName(id: VariantId): string {
+  return variantRules(id).name.replace(/'/g, '’');
+}
+
+export const HOLDEM_NAME = gameName('holdem');
+
+/** "Omaha", or "Omaha, then Irish Poker" for a rotation. */
+function gamesText(ids: readonly VariantId[]): string {
+  return ids.map(gameName).join(', then ');
+}
+
+function handsText(n: number): string {
+  return `${fmtChips(n)} hand${n === 1 ? '' : 's'}`;
+}
+
+/** The games in play, as one settings change: what is dealt, and for how long. */
+function describeGameChange(before: RoomSettings, after: RoomSettings): string | null {
+  const sameGames = before.variants.join() === after.variants.join();
+  if (sameGames && before.variantHands === after.variantHands) return null;
+  if (sameGames) {
+    const length = (n: number) => (n === 0 ? 'until changed' : handsText(n));
+    return `game length ${length(before.variantHands)} → ${length(after.variantHands)}`;
+  }
+  const n = after.variantHands;
+  const run = n === 0 ? '' : n === 1 ? ' for the next hand' : ` for the next ${handsText(n)}`;
+  return `game ${gamesText(before.variants)} → ${gamesText(after.variants)}${run}`;
+}
+
 // ───────── Settings changes in plain words ─────────
 
 const LABELS: Partial<Record<keyof RoomSettings, string>> = {
@@ -40,6 +72,8 @@ const LABELS: Partial<Record<keyof RoomSettings, string>> = {
   bigBlind: 'big blind',
   ante: 'ante',
   anteType: 'ante type',
+  betLimit: 'betting',
+  redrawFeeBB: 'Hollywood redraw fee',
   turnTimeSec: 'turn time',
   timeChips: 'time chips',
   timeChipSec: 'time per time chip',
@@ -72,6 +106,8 @@ function fmtSetting(key: keyof RoomSettings, value: unknown): string {
   if (key === 'anteType') return value === 'bigBlind' ? 'big blind ante' : 'every player';
   if (key === 'chat') return value === 'seated' ? 'seated players only' : String(value);
   if (key === 'rebuy') return value === 'host' ? 'by the host' : 'off';
+  if (key === 'betLimit') return value === 'potLimit' ? 'pot limit' : 'no limit';
+  if (key === 'redrawFeeBB') return value === 0 ? 'free' : `${String(value)} big blind${value === 1 ? '' : 's'}`;
   if (typeof value === 'number' && Number.isInteger(value)) return fmtChips(value);
   return String(value);
 }
@@ -79,8 +115,10 @@ function fmtSetting(key: keyof RoomSettings, value: unknown): string {
 /** e.g. ["big blind 20 → 40", "turn time 30s → 20s", "blind schedule changed"]. */
 export function describeSettingsChanges(before: RoomSettings, after: RoomSettings): string[] {
   const out: string[] = [];
+  const game = describeGameChange(before, after);
+  if (game) out.push(game);
   for (const key of Object.keys(after) as (keyof RoomSettings)[]) {
-    if (key === 'blindSchedule') continue;
+    if (key === 'blindSchedule' || key === 'variants' || key === 'variantHands') continue;
     const a = before[key];
     const b = after[key];
     if (a === b) continue;

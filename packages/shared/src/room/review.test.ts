@@ -6,8 +6,11 @@ import { describe, expect, it } from 'vitest';
 import { seededRandomInt, type StoredHandRecord } from '../engine';
 import type { RoomView } from '../protocol';
 import { DISCONNECTED_FALLBACK_MS, RIT_VOTE_MS } from './constants';
+import { VARIANT_IDS } from '../variants';
 import {
   actorConn,
+  chooseMessage,
+  chooserConns,
   connsOf,
   HOST_TOKEN,
   hiddenInRecord,
@@ -67,6 +70,16 @@ function assertLive(h: Harness): void {
     return;
   }
   const hand = s.hand;
+  if (hand && hand.state.waiting.kind === 'choice') {
+    // Only connected humans who are still playing may hold a choice without a clock.
+    for (const seat of hand.state.waiting.seats) {
+      const hs = hand.state.seats.find((x) => x.seat === seat)!;
+      const p = s.players.find((q) => q.id === hs.playerId)!;
+      expect(p.isBot || p.away || p.leaving !== null || p.removed).toBe(false);
+      expect(s.conns.some((c) => c.playerId === p.id)).toBe(true);
+    }
+    return;
+  }
   if (hand && hand.state.waiting.kind !== 'complete') {
     const w = hand.state.waiting;
     expect(w.kind).toBe('action');
@@ -621,11 +634,22 @@ describe('review: timers and getting stuck', () => {
       others: 3,
       start: false,
       roundTrip: true,
-      settings: { turnTimeSec: 0, runItTwice: 'ask', rebuy: 'host', stats: false, handHistory: false, blindSchedule: { mode: 'minutes', interval: 1, multiplier: 1.5, levels: [] } },
+      settings: {
+        turnTimeSec: 0,
+        runItTwice: 'ask',
+        rebuy: 'host',
+        stats: false,
+        handHistory: false,
+        blindSchedule: { mode: 'minutes', interval: 1, multiplier: 1.5, levels: [] },
+        variants: ['hollywood', 'irish', 'faceUp', 'redRiver', 'pineapple', 'doubleBoard'],
+        betLimit: 'potLimit',
+      },
     });
     h.host({ cmd: 'addBot', level: 'easy', seat: 5 });
     h.host({ cmd: 'start' });
     const rng = seededRandomInt(99);
+    const variants = new Set<string>();
+    let choices = 0;
     const online = new Set(conns);
     let deals = 0;
     let lastDeal = '';
@@ -646,6 +670,12 @@ describe('review: timers and getting stuck', () => {
           else if (pick === 1 && legal.canRaise) h.actFor(a, 'raise', legal.minRaiseTo + rng(Math.max(1, legal.maxRaiseTo - legal.minRaiseTo + 1)));
           else h.actFor(a, legal.canCheck ? 'check' : 'call');
           expect(h.errors(a).filter((e) => e.code === 'illegal_action' || e.code === 'not_your_turn')).toEqual([]);
+        }
+        const chooser = chooserConns(h, [...online])[0];
+        if (chooser) {
+          const errs = h.errors(chooser).length;
+          h.send(chooser, chooseMessage(h, chooser, rng));
+          expect(h.errors(chooser).slice(errs)).toEqual([]);
         }
       } else if (r < 45) {
         h.drop(c);
@@ -678,6 +708,8 @@ describe('review: timers and getting stuck', () => {
           { runItTwice: 'always' },
           { smallBlind: 5 + rng(3) * 5, bigBlind: 20 + rng(3) * 10 },
           { blindSchedule: { mode: ['off', 'hands', 'orbits', 'minutes'][rng(4)], interval: 1 + rng(3), multiplier: 1.5, levels: [] } },
+          { variants: VARIANT_IDS.filter(() => rng(3) === 0), variantHands: rng(3) * rng(4), betLimit: rng(2) ? 'potLimit' : 'noLimit' },
+          { redrawFeeBB: rng(3) },
         ];
         h.host({ cmd: 'updateSettings', patch: patches[rng(patches.length)] });
       } else if (r < 78 && online.has('h')) {
@@ -695,9 +727,13 @@ describe('review: timers and getting stuck', () => {
       if (hand && `${hand.n}@${h.state.hand!.startedAt}` !== lastDeal) {
         lastDeal = `${hand.n}@${h.state.hand!.startedAt}`;
         deals++;
+        variants.add(hand.variant);
       }
+      if (hand?.waiting.kind === 'choice') choices++;
     }
     expect(deals).toBeGreaterThan(10);
+    expect(variants.size).toBeGreaterThan(3);
+    expect(choices).toBeGreaterThan(3);
   });
 });
 
@@ -922,7 +958,7 @@ describe('review: view consistency', () => {
           const you = h.view(c).you;
           const errs = h.errors(c).length;
           if (you.canShow && rng(3) === 0) {
-            h.send(c, { type: 'show', cards: 'both' });
+            h.send(c, { type: 'show', cards: 'all' });
             expect(h.errors(c).length).toBe(errs);
           }
           if (!you.canShow && h.state.hand?.state.waiting.kind === 'complete') {

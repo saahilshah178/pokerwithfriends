@@ -4,7 +4,7 @@
  */
 
 /** Version tag of `RoomSnapshot`; bump when the stored shape changes incompatibly. */
-export const SNAPSHOT_VERSION = 2;
+export const SNAPSHOT_VERSION = 3;
 
 // ───────── Pacing (lets clients animate) ─────────
 
@@ -29,6 +29,13 @@ export const SHOW_VIEW_MS = 3000;
 export const DISCONNECTED_FALLBACK_MS = 30_000;
 /** How long the all-in players have to vote on running it twice. */
 export const RIT_VOTE_MS = 10_000;
+/**
+ * When a bot answers a choice phase: `min` plus up to `spread` ms, plus
+ * `stagger` per bot before it, so a table of bots does not flip at once.
+ * Picking cards to throw away looks slower than a yes/no or a single card.
+ */
+export const BOT_DISCARD_MS = { min: 900, spread: 700, stagger: 120 } as const;
+export const BOT_QUICK_CHOICE_MS = { min: 600, spread: 500, stagger: 120 } as const;
 
 // ───────── History caps ─────────
 

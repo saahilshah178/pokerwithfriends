@@ -218,7 +218,12 @@ export function checkInvariants(s: RoomState): void {
   if (s.players.filter((p) => p.id === s.hostId && !p.isBot).length !== 1) throw new Error('exactly one human host expected');
 }
 
-/** Cards of the current hand that `playerId` must not see. */
+/**
+ * Cards of the current hand that `playerId` must not see: any card of the
+ * deck that is not on a board, rabbit-hunted, face up, or one of the
+ * viewer's own hole cards. Discarded and traded-in cards stay hidden from
+ * everyone, their owner included: no view ever repeats them.
+ */
 export function hiddenCardsFor(s: RoomState, playerId: string | null): Set<Card> {
   const hidden = new Set<Card>();
   const h = s.hand;
@@ -274,16 +279,21 @@ export function scanForLeaks(s: RoomState, out: Outgoing[]): void {
   }
 }
 
-/** Hole cards of a stored hand a viewer must not see. */
+/**
+ * Cards of a stored hand a viewer must not see: other players' face-down
+ * hole cards and their discards, unless the viewer saw the card anyway (on a
+ * board, shown, or among their own hole cards and discards: a traded-in
+ * card can be dealt again).
+ */
 export function hiddenInRecord(rec: StoredHandRecord, viewer: string): Set<Card> {
   const hidden = new Set<Card>();
+  const seen = new Set<Card>([...rec.boards.flat(), ...(rec.rabbit ?? [])]);
   for (const p of rec.players) {
-    if (p.playerId === viewer) continue;
-    p.hole.forEach((c, k) => {
-      if (!p.shown[k]) hidden.add(c);
-    });
+    const mine = p.playerId === viewer;
+    p.hole.forEach((c, k) => (mine || p.shown[k] ? seen : hidden).add(c));
+    for (const c of p.discardedHole ?? []) (mine ? seen : hidden).add(c);
   }
-  for (const c of [...rec.boards.flat(), ...(rec.rabbit ?? [])]) hidden.delete(c);
+  for (const c of seen) hidden.delete(c);
   return hidden;
 }
 
@@ -321,6 +331,57 @@ export function untilActor(h: Harness, conns: string[]): string {
   let actor: string | null = null;
   h.until(() => (actor = actorConn(h, conns)) !== null);
   return actor!;
+}
+
+/** The connections that have a choice to make right now. */
+export function chooserConns(h: Harness, conns: string[]): string[] {
+  return conns.filter((c) => h.live.has(c) && h.view(c).you.mustChoose !== null);
+}
+
+/**
+ * A valid `choose` message for what `conn` has to decide: random cards (or a
+ * random yes/no) with `rnd`, else the first cards and "keep".
+ */
+export function chooseMessage(h: Harness, conn: string, rnd?: (n: number) => number): ClientMessage {
+  const v = h.view(conn);
+  const ask = v.you.mustChoose!;
+  const n = v.hand!.n;
+  if (ask.kind === 'redraw') return { type: 'choose', hand: n, redraw: rnd ? rnd(2) === 0 : false };
+  const held = v.hand!.seats.find((x) => x.seat === v.you.seat)!.cards!.length;
+  const idx = Array.from({ length: held }, (_, k) => k);
+  if (rnd) {
+    for (let i = idx.length - 1; i > 0; i--) {
+      const j = rnd(i + 1);
+      [idx[i], idx[j]] = [idx[j]!, idx[i]!];
+    }
+  }
+  return { type: 'choose', hand: n, cards: idx.slice(0, ask.count).sort((a, b) => a - b) };
+}
+
+/**
+ * Play on until `pred` holds: whoever must act checks or calls, whoever must
+ * choose answers (randomly with `rnd`), and otherwise the clock jumps to the
+ * next alarm.
+ */
+export function playUntil(h: Harness, conns: string[], pred: () => boolean, rnd?: (n: number) => number, max = 20_000): void {
+  for (let i = 0; i < max; i++) {
+    if (pred()) return;
+    const choosers = chooserConns(h, conns);
+    if (choosers.length > 0) {
+      h.send(choosers[0]!, chooseMessage(h, choosers[0]!, rnd));
+      continue;
+    }
+    const c = actorConn(h, conns);
+    if (c) {
+      h.actFor(c, h.view(c).you.legal!.canCheck ? 'check' : 'call');
+      continue;
+    }
+    const next = h.room.nextAlarmAt();
+    if (next === null) throw new Error('playUntil: nothing pending');
+    h.now = Math.max(h.now, next);
+    h.alarm();
+  }
+  throw new Error('playUntil: gave up');
 }
 
 /** Seated players with no chips the host could restock right now. */

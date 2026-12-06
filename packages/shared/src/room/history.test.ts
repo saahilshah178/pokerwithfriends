@@ -125,7 +125,7 @@ describe('show cards and rabbit hunt', () => {
     const h = setupTable({ others: 2, start: true });
     h.connect('spec', 'spectator-1', 'Spec');
     const a = untilActor(h, conns);
-    h.send(a, { type: 'show', cards: 'both' });
+    h.send(a, { type: 'show', cards: 'all' });
     expect(h.errors(a).at(-1)?.code).toBe('not_allowed'); // hand still live
     h.actFor(a, 'fold');
     const b = actorConn(h, conns)!;
@@ -146,7 +146,7 @@ describe('show cards and rabbit hunt', () => {
     expect(h.last('spec', 'hand')!.record.players.find((p) => p.seat === seatA)!.cards).toEqual([null, holes[1]]);
     h.send(a, { type: 'show', cards: 1 });
     expect(h.errors(a).at(-1)?.code).toBe('not_allowed');
-    h.send(a, { type: 'show', cards: 'both' });
+    h.send(a, { type: 'show', cards: 'all' });
     expect(h.view('spec').hand!.seats.find((s) => s.seat === seatA)!.cards).toEqual(holes);
     expect(h.view(a).you.canShow).toBe(false);
 
@@ -169,7 +169,7 @@ describe('show cards and rabbit hunt', () => {
     const a = untilActor(h, conns);
     h.actFor(a, 'fold');
     expect(h.view('h').you).toMatchObject({ canShow: false, canRabbit: false });
-    h.send('h', { type: 'show', cards: 'both' });
+    h.send('h', { type: 'show', cards: 'all' });
     h.send('h', { type: 'rabbit' });
     expect(h.errors('h').map((e) => e.code)).toEqual(['not_allowed', 'not_allowed']);
   });

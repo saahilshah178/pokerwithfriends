@@ -2,7 +2,7 @@
  * Per-viewer `RoomView`s. The parts every viewer shares are built once per
  * broadcast; only `you` and the hand (hole-card visibility) differ.
  */
-import { canRabbitHunt, canShowCards, handViewFor, legalActionsFor } from '../engine';
+import { canRabbitHunt, canShowCards, choiceFor, handViewFor, legalActionsFor } from '../engine';
 import type {
   BlindsView,
   HandView,
@@ -12,7 +12,7 @@ import type {
   SeatRequestView,
   YouView,
 } from '../protocol';
-import { blindElapsed, eligiblePlayers, nextSeating } from './flow';
+import { blindElapsed, eligiblePlayers, nextSeating, nextVariant } from './flow';
 import {
   handLive,
   handSeatOf,
@@ -107,12 +107,16 @@ export function sharedView(s: RoomState, now: number): SharedView {
     phase: s.phase,
     stopAfterHand: s.stopAfterHand,
     endAfterHand: s.endAfterHand,
-    settings: { ...s.settings, blindSchedule: { ...s.settings.blindSchedule, levels: s.settings.blindSchedule.levels.map((l) => ({ ...l })) } },
+    settings: { ...s.settings, variants: [...s.settings.variants], blindSchedule: { ...s.settings.blindSchedule, levels: s.settings.blindSchedule.levels.map((l) => ({ ...l })) } },
     hostId: s.hostId,
     players,
     seats,
     seatRequests,
     blinds: blindsView(s, now),
+    variant: {
+      next: nextVariant(s),
+      handsLeft: s.settings.variantHands > 0 ? Math.max(0, s.settings.variantHands - s.variantDealt) : null,
+    },
     handCount: s.handCount,
     nextHandAt: s.nextHandAt,
     ledger,
@@ -132,6 +136,11 @@ export function handView(s: RoomState, viewerSeat: number | null): HandView | nu
     view.actionTotalMs = h.totalMs;
   }
   if (view.ritVote) view.ritVote.deadline = h.ritDeadline ?? 0;
+  // The disconnected-player fallback is not a clock for the players who are here.
+  if (view.choice && !h.fallback) {
+    view.choice.deadline = h.deadline;
+    view.choice.totalMs = h.totalMs;
+  }
   if (h.equity && s.settings.showEquity) {
     for (const seat of view.seats) {
       const e = h.equity.find((x) => x.seat === seat.seat);
@@ -141,9 +150,10 @@ export function handView(s: RoomState, viewerSeat: number | null): HandView | nu
   return view;
 }
 
-function shownCardsOf(s: RoomState, handSeat: number | null): [boolean, boolean] {
+/** Which of the viewer's hole cards the table can see, one entry per card held. */
+function shownCardsOf(s: RoomState, handSeat: number | null): boolean[] {
   const seat = handSeat === null ? undefined : s.hand?.state.seats.find((x) => x.seat === handSeat);
-  return seat ? [seat.shown[0], seat.shown[1]] : [false, false];
+  return seat ? seat.shown.slice() : [];
 }
 
 export function youView(s: RoomState, p: PlayerRec): YouView {
@@ -161,6 +171,7 @@ export function youView(s: RoomState, p: PlayerRec): YouView {
     seat: p.seat,
     legal: st && hs !== null && !complete ? legalActionsFor(st, hs) : null,
     mustVoteRit,
+    mustChoose: st && hs !== null ? choiceFor(st, hs) : null,
     canShow: !!st && hs !== null && complete && s.settings.allowShowCards && canShowCards(st, hs),
     shownCards: shownCardsOf(s, hs),
     canRabbit: !!st && hs !== null && complete && s.settings.rabbitHunt && canRabbitHunt(st),

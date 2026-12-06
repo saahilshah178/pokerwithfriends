@@ -271,7 +271,7 @@ describe('garbage input', () => {
     { type: 'act', hand: 'a', seq: [], action: 'fold' },
     { type: 'act', hand: 1, seq: 0, action: 'raise', amount: Infinity },
     { type: 'show', cards: 2 },
-    { type: 'show', cards: 'both' },
+    { type: 'show', cards: 'all' },
     { type: 'ritVote', agree: 1 },
     { type: 'chat', text: 5 },
     { type: 'chat', text: '' },
@@ -347,13 +347,13 @@ describe('garbage input', () => {
       seed = (seed * 1103515245 + 12345) >>> 0;
       return seed % n;
     };
-    const types = ['hello', 'setName', 'sit', 'cancelSit', 'stand', 'away', 'rebuy', 'act', 'timeChip', 'show', 'ritVote', 'rabbit', 'chat', 'emote', 'getHands', 'getHand', 'getLog', 'host'];
+    const types = ['hello', 'setName', 'sit', 'cancelSit', 'stand', 'away', 'rebuy', 'act', 'timeChip', 'show', 'choose', 'ritVote', 'rabbit', 'chat', 'emote', 'getHands', 'getHand', 'getLog', 'host'];
     const cmds = ['updateSettings', 'start', 'pause', 'resume', 'stopAfterHand', 'endGame', 'newGame', 'approveSeat', 'denySeat', 'restock', 'kick', 'setStack', 'setAway', 'setTimeChips', 'moveSeat', 'shuffleSeats', 'transferHost', 'addBot', 'setBlindLevel'];
     const values = (): unknown => {
       const k = rnd(12);
-      return [null, true, false, 0, -1, 3, 1.5, 1e20, 'both', 'x', [], { a: 1 }][k];
+      return [null, true, false, 0, -1, 3, 1.5, 1e20, 'all', 'x', [], { a: 1 }][k];
     };
-    const keys = ['seat', 'away', 'hand', 'seq', 'action', 'amount', 'cards', 'agree', 'text', 'emoji', 'target', 'before', 'limit', 'n', 'name', 'playerId', 'stack', 'count', 'level', 'value', 'patch', 'protocol', 'token'];
+    const keys = ['seat', 'away', 'hand', 'seq', 'action', 'amount', 'cards', 'redraw', 'agree', 'text', 'emoji', 'target', 'before', 'limit', 'n', 'name', 'playerId', 'stack', 'count', 'level', 'value', 'patch', 'protocol', 'token'];
     for (let i = 0; i < 3000; i++) {
       const msg: Record<string, unknown> = { type: types[rnd(types.length)] };
       if (msg.type === 'host') msg.cmd = cmds[rnd(cmds.length)];
