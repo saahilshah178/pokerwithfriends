@@ -60,6 +60,8 @@ export interface TableLayout {
   hero: SeatMetrics;
   /** Card size for the community cards. */
   boardCard: CardSize;
+  /** Width of the longest board this hand can have (eight cards in Red River). */
+  boardW: number;
   /** Width available to the centre content (board, pot, result line). */
   centerW: number;
   /** Vertical centre of the board row. */
@@ -90,18 +92,68 @@ function heroSizes(compact: boolean, big: boolean, short: boolean): CardSize[] {
   return big ? ['xl', 'lg'] : ['lg', 'md'];
 }
 
-function heroMetrics(compact: boolean, card: CardSize, seat: SeatMetrics): SeatMetrics {
+/**
+ * Your own hole cards overlap less the fewer there are, but always leave the
+ * rank and suit in each card's corner (including a "10") uncovered.
+ */
+export function heroStep(count: number): number {
+  return count <= 2 ? 0.88 : count === 3 ? 0.72 : 0.58;
+}
+
+/** Width of your fanned hole cards. */
+export function heroSpan(card: CardSize, count: number): number {
+  return CARD_WIDTH[card] * (1 + Math.max(0, count - 1) * heroStep(count));
+}
+
+function heroMetrics(compact: boolean, card: CardSize, seat: SeatMetrics, holeCards: number): SeatMetrics {
   const cardH = cardHeight(card);
   const large = card === 'xl' || card === 'lg';
+  // Three to five cards need a wider box (with room for the fan's tilt), so that the fit test below sees them.
+  const span = Math.round(heroSpan(card, holeCards)) + (compact && holeCards <= 2 ? 4 : 12);
   if (compact) {
     const plateH = 42;
     // The narrower box keeps a phone's side seat out of the board's column.
-    const w = card === 'lg' ? 132 : seat.w + 4;
+    const w = Math.max(card === 'lg' ? 132 : seat.w + 4, span);
     return { w, plateH, h: plateH + cardH - (large ? 22 : 18), card, cardH, avatar: 30 };
   }
   const plateH = large ? 56 : 52;
-  const w = large ? 176 : Math.max(seat.w, 156);
+  const w = Math.max(large ? 176 : Math.max(seat.w, 156), span);
   return { w, plateH, h: plateH + cardH - (large ? 30 : 22), card, cardH, avatar: large ? 42 : 38 };
+}
+
+// ───────── Board ─────────
+
+const SMALLER: Record<CardSize, CardSize> = { xl: 'lg', lg: 'md', md: 'sm', sm: 'xs', xs: 'xs' };
+
+export const boardGap = (size: CardSize, compact: boolean) => (size === 'xs' ? 3 : compact ? 4 : 6);
+/** Extra space before the sixth card of a Red River board, so the extra cards read as extras. */
+export const extraGap = (size: CardSize, compact: boolean) => boardGap(size, compact) + Math.round(CARD_WIDTH[size] * 0.28);
+
+function boardWidth(size: CardSize, count: number, compact: boolean): number {
+  const n = Math.max(5, count);
+  return CARD_WIDTH[size] * n + boardGap(size, compact) * (n - 1) + (n > 5 ? extraGap(size, compact) - boardGap(size, compact) : 0);
+}
+
+export interface BoardFit {
+  size: CardSize;
+  width: number;
+  /** The extra cards go on a second row, under the first five. */
+  wrap: boolean;
+}
+
+/**
+ * How a board of `count` cards fits in `maxW`: in one row, with smaller cards
+ * if need be (one size down at most, never below 'sm'), or else with the extra
+ * cards on a row of their own. A five-card board always keeps `base`.
+ */
+export function fitBoard(base: CardSize, count: number, maxW: number, compact: boolean): BoardFit {
+  const room = Math.max(maxW, boardWidth(base, 5, compact));
+  const sizes = base === 'xs' || base === 'sm' ? [base] : [base, SMALLER[base]];
+  for (const size of sizes) {
+    const width = boardWidth(size, count, compact);
+    if (width <= room) return { size, width, wrap: false };
+  }
+  return { size: base, width: boardWidth(base, 5, compact), wrap: true };
 }
 
 interface PathPoint {
@@ -186,6 +238,8 @@ export function computeLayout(
   maxSeats: number,
   /** The viewer's own seat, or null for a spectator. Seat positions never depend on it. */
   heroSeat: number | null,
+  /** Hole cards dealt to you this hand, and the most community cards one board can get (8 in Red River). */
+  hand: { holeCards: number; boardCards: number } = { holeCards: 2, boardCards: 5 },
 ): TableLayout {
   const W = Math.max(280, width);
   const H = Math.max(200, height);
@@ -258,6 +312,7 @@ export function computeLayout(
   const boardCard = short ? (H < 240 ? 'xs' : 'sm') : pickBoardCard(centerW, compact, big);
   // The board does not depend on where you sit either.
   const boardY = portrait ? portraitBoardY(seats, cy, ph, cardHeight(boardCard)) : cy - (compact ? 6 : 10);
+  const board = fitBoard(boardCard, hand.boardCards, centerW, compact);
 
   // Your own seat: the largest cards that fit where it sits without covering a neighbour or the middle of the table.
   let hero = seat;
@@ -267,15 +322,15 @@ export function computeLayout(
     const sizes = heroSizes(compact, big, short);
     let chosen: { m: SeatMetrics; box: SeatBox } | null = null;
     for (const card of sizes) {
-      const m = heroMetrics(compact, card, seat);
+      const m = heroMetrics(compact, card, seat, hand.holeCards);
       const box = place(heroSeat, m, true, bottomPad);
-      if (heroFits(box, seats, { cx, boardY, boardCard, compact })) {
+      if (heroFits(box, seats, { cx, boardY, boardCard, board, compact })) {
         chosen = { m, box };
         break;
       }
     }
     if (!chosen) {
-      const m = heroMetrics(compact, sizes[sizes.length - 1]!, seat);
+      const m = heroMetrics(compact, sizes[sizes.length - 1]!, seat, hand.holeCards);
       chosen = { m, box: place(heroSeat, m, true, bottomPad) };
     }
     hero = chosen.m;
@@ -295,6 +350,7 @@ export function computeLayout(
     seat,
     hero,
     boardCard,
+    boardW: board.width,
     centerW,
     boardY,
     potX: cx,
@@ -315,7 +371,7 @@ const hits = (a: Rect, b: Rect) => a.l < b.r && b.l < a.r && a.t < b.b && b.t < 
 function heroFits(
   box: SeatBox,
   seats: SeatBox[],
-  c: { cx: number; boardY: number; boardCard: CardSize; compact: boolean },
+  c: { cx: number; boardY: number; boardCard: CardSize; board: BoardFit; compact: boolean },
 ): boolean {
   const pad = c.compact ? 3 : 6;
   const me = rectAt(box.x, box.y, box.w + pad * 2, box.h + pad * 2);
@@ -327,11 +383,10 @@ function heroFits(
     if (hits(me, rectAt(o.buttonX, o.buttonY, c.compact ? 18 : 24, c.compact ? 18 : 24))) return false;
   }
   // The board with the pot above it and the result line below.
-  const cw = CARD_WIDTH[c.boardCard];
   const ch = cardHeight(c.boardCard);
-  const bw = cw * 5 + (c.compact ? 3 : 5) * 4;
+  const bw = c.board.width;
   const top = c.boardY - ch / 2 - (c.compact ? 30 : 44);
-  const bottom = c.boardY + ch / 2 + (c.compact ? 22 : 30);
+  const bottom = c.boardY + ch / 2 + (c.compact ? 22 : 30) + (c.board.wrap ? ch + boardGap(c.boardCard, c.compact) : 0);
   return !hits(rectAt(box.x, box.y, box.w, box.h), { l: c.cx - bw / 2, t: top, r: c.cx + bw / 2, b: bottom });
 }
 

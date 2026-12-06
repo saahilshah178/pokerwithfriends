@@ -195,6 +195,37 @@ button.pwf-seat-empty:hover {
   opacity: 0.82;
 }
 
+/* Red River: the cards after the fifth sit apart, underlined in red, and an open slot marks the card still to come. */
+.pwf-red-extras::after {
+  content: '';
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  bottom: -5px;
+  height: 2px;
+  border-radius: 9999px;
+  background: rgb(244 80 107 / 0.7);
+  pointer-events: none;
+}
+.pwf-red-slot {
+  border: 1.5px dashed rgb(244 80 107 / 0.7);
+  background: rgb(244 80 107 / 0.1);
+  color: rgb(255 170 182 / 0.9);
+}
+
+/* The new game's name, over the felt. */
+.pwf-announce {
+  border-radius: 18px;
+  border: 1px solid rgb(246 196 83 / 0.35);
+  background:
+    radial-gradient(ellipse at 50% 0%, rgb(246 196 83 / 0.16), transparent 70%),
+    rgb(8 12 18 / 0.86);
+  box-shadow:
+    0 0 0 1px rgb(0 0 0 / 0.4),
+    0 18px 50px rgb(0 0 0 / 0.55);
+  backdrop-filter: blur(8px);
+}
+
 /* ───────── Action bar ───────── */
 
 .pwf-range {
@@ -333,6 +364,71 @@ button.pwf-seat-empty:hover {
   background: var(--color-accent);
   border-color: var(--color-accent);
   color: var(--color-accent-ink);
+}
+
+/* Picking cards to discard or show: a marked card drops (discard) or rises (show) and gets a badge. */
+.pwf-pick {
+  padding: 2px;
+  border-radius: 10px;
+  outline: none;
+  transition:
+    transform 140ms ease,
+    background-color 140ms ease,
+    box-shadow 140ms ease,
+    opacity 140ms ease;
+}
+.pwf-pick:hover:not(:disabled) {
+  background: rgb(255 255 255 / 0.06);
+}
+.pwf-pick:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 3px;
+}
+.pwf-pick-discard {
+  transform: translateY(4px);
+  box-shadow: 0 0 0 2px var(--color-danger);
+}
+.pwf-pick-discard > [role='img'] {
+  opacity: 0.5;
+}
+.pwf-pick-expose {
+  transform: translateY(-4px);
+  box-shadow: 0 0 0 2px var(--color-gold);
+}
+.pwf-pick-badge {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 22px;
+  height: 22px;
+  border-radius: 9999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: white;
+  background: var(--color-danger);
+  box-shadow: 0 2px 6px rgb(0 0 0 / 0.5);
+}
+.pwf-pick-expose .pwf-pick-badge {
+  color: black;
+  background: var(--color-gold);
+}
+.pwf-pick-key {
+  position: absolute;
+  left: 50%;
+  bottom: -9px;
+  transform: translateX(-50%);
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 15px;
+  color: var(--color-muted);
+  background: var(--color-surface-3);
+}
+.pwf-pick:disabled {
+  cursor: default;
 }
 
 @keyframes pwf-urgent-pulse {
