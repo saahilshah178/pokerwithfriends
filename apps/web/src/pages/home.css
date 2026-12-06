@@ -326,3 +326,66 @@
     padding: 16px 14px 4px;
   }
 }
+
+/* ── Game: what is dealt ── */
+
+.home-game {
+  display: block;
+  width: 100%;
+  padding: 0;
+  text-align: left;
+  color: inherit;
+  font: inherit;
+}
+.home-game:hover {
+  border-color: color-mix(in srgb, var(--color-line), var(--color-muted) 35%);
+}
+.home-game.is-bad {
+  border-color: var(--color-danger);
+}
+.home-game-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px 11px;
+}
+.home-game-main > :first-child {
+  flex: 1;
+}
+.home-game-name {
+  display: block;
+  font-size: 18px;
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--color-ink);
+}
+.home-game-tag {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--color-muted);
+}
+.home-game .home-sheet-note {
+  display: block;
+}
+.home-game-opts {
+  margin-top: 10px;
+  padding: 12px 12px 12px;
+}
+.home-help {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--color-faint);
+}
+@media (min-width: 860px) {
+  .home-game-main,
+  .home-game-opts {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+  .home-game-name {
+    font-size: 20px;
+  }
+}
