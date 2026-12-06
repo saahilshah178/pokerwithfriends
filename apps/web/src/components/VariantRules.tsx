@@ -70,13 +70,20 @@ export function VariantRulesCard({ id, bare, className }: { id: VariantId; bare?
           </li>
         ))}
       </ul>
-      <ul className="mt-2 space-y-1.5 text-[13px] leading-snug text-ink/90">
-        {r.rules.map((rule) => (
-          <li key={rule} className="relative pl-3.5 before:absolute before:top-[0.55em] before:left-0.5 before:h-1 before:w-1 before:rounded-full before:bg-faint">
-            {rule}
-          </li>
-        ))}
-      </ul>
+      <VariantRuleList id={id} className="mt-2 space-y-1.5 text-[13px] text-ink/90" />
     </div>
+  );
+}
+
+/** How a game is played, one short sentence per line. */
+export function VariantRuleList({ id, className }: { id: VariantId; className?: string }) {
+  return (
+    <ul className={clsx('leading-snug', className)}>
+      {variantRules(id).rules.map((rule) => (
+        <li key={rule} className="relative pl-3.5 before:absolute before:top-[0.55em] before:left-0.5 before:h-1 before:w-1 before:rounded-full before:bg-faint">
+          {rule}
+        </li>
+      ))}
+    </ul>
   );
 }

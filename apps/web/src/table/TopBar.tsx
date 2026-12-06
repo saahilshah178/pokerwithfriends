@@ -1,7 +1,8 @@
-import { SETTINGS_LIMITS, VARIANT_LIST, variantRules } from '@pwf/shared';
+import { SETTINGS_LIMITS, variantRules } from '@pwf/shared';
 import type { RoomView, VariantId } from '@pwf/shared';
 import clsx from 'clsx';
 import {
+  ArrowLeft,
   BookOpen,
   CircleStop,
   Ellipsis,
@@ -20,6 +21,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import { Modal } from '../components/Modal';
+import { VariantPicker } from '../components/VariantPicker';
 import { VariantCue, VariantRulesCard } from '../components/VariantRules';
 import { roomLink } from '../lib/config';
 import { formatChips } from '../lib/format';
@@ -325,6 +327,11 @@ function gameStatus(view: RoomView) {
 /** "Omaha / 6 hands left": the game being played. Opens its rules, and for the host the quick game change. */
 function GameIndicator({ view, compact }: { view: RoomView; compact: boolean }) {
   const [open, setOpen, ref] = usePopover();
+  // The host's popover has two pages: the game being played, and choosing another one.
+  const [changing, setChanging] = useState(false);
+  useEffect(() => {
+    if (!open) setChanging(false);
+  }, [open]);
   const { current, next, handsLeft, plain, limit } = gameStatus(view);
   const detail = next !== current ? `Next: ${variantRules(next).name}` : handsLeft !== null ? `${handsText(handsLeft)} left` : limit;
   const name = variantRules(current).name;
@@ -357,14 +364,20 @@ function GameIndicator({ view, compact }: { view: RoomView; compact: boolean }) 
         <div
           className={clsx(
             'absolute top-full z-50 mt-2 rounded-xl border border-line bg-surface p-3 shadow-pop animate-pop-in',
-            compact ? 'inset-x-2' : 'left-0 w-[22rem]',
+            compact ? 'inset-x-2' : changing ? 'left-0 w-[26rem]' : 'left-0 w-[22rem]',
           )}
         >
-          <GameInfo view={view} />
-          {view.you.isHost ? (
-            <ChangeGame view={view} onDone={() => setOpen(false)} />
+          {changing && view.you.isHost ? (
+            <ChangeGame view={view} onBack={() => setChanging(false)} onDone={() => setOpen(false)} />
           ) : (
-            <p className="mt-3 border-t border-line pt-2.5 text-xs text-faint">Only the host can change the game.</p>
+            <>
+              <GameInfo view={view} />
+              {view.you.isHost ? (
+                <HostGameActions view={view} onChange={() => setChanging(true)} onDone={() => setOpen(false)} />
+              ) : (
+                <p className="mt-3 border-t border-line pt-2.5 text-xs text-faint">Only the host can change the game.</p>
+              )}
+            </>
           )}
         </div>
       )}
@@ -410,58 +423,34 @@ function GameInfo({ view }: { view: RoomView }) {
   );
 }
 
-const QUICK_GAMES = VARIANT_LIST.filter((r) => r.id !== 'holdem');
+/** Send a game change; true when it went out. Going back to Hold'em by hand does what the end of a run does: no-limit again. */
+function sendGames(variants: VariantId[], variantHands: number, done: string): boolean {
+  const patch = isPlainHoldem(variants) ? { variants, variantHands, betLimit: 'noLimit' as const } : { variants, variantHands };
+  if (!tableSendHost({ cmd: 'updateSettings', patch })) return false;
+  useRoom.getState().toast(done, 'success');
+  return true;
+}
 
-/** The host's shortcut: play the next N hands as another game, or go back to Hold'em now. */
-function ChangeGame({ view, onDone }: { view: RoomView; onDone: () => void }) {
-  const s = view.settings;
-  const [variant, setVariant] = useState<VariantId>(s.variants.find((id) => id !== 'holdem') ?? 'omaha');
-  const [hands, setHands] = useState(s.variantHands || 10);
-  const valid = Number.isInteger(hands) && hands >= 1 && hands <= SETTINGS_LIMITS.variantHands.max;
-  const apply = (variants: VariantId[], variantHands: number, done: string) => {
-    // Going back to Hold'em by hand does what the end of a run does: no-limit again.
-    const patch = isPlainHoldem(variants) ? { variants, variantHands, betLimit: 'noLimit' as const } : { variants, variantHands };
-    if (tableSendHost({ cmd: 'updateSettings', patch })) {
-      useRoom.getState().toast(done, 'success');
-      onDone();
-    }
-  };
-  const name = variantRules(variant).name;
+/** Under the rules of the current game: the host's way to another game. */
+function HostGameActions({ view, onChange, onDone }: { view: RoomView; onChange: () => void; onDone: () => void }) {
   return (
     <div className="mt-3 border-t border-line pt-3">
-      <p className="text-xs font-semibold text-ink">Change game</p>
-      <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-sm text-muted">
-        Play the next
-        <NumberInput className="w-[4.5rem]" value={hands} onChange={setHands} invalid={!valid} ariaLabel="Number of hands" />
-        hands as
-        <select className="input basis-full" value={variant} aria-label="Game" onChange={(e) => setVariant(e.target.value as VariantId)}>
-          {QUICK_GAMES.map((r) => (
-            <option key={r.id} value={r.id}>
-              {r.name}
-            </option>
-          ))}
-        </select>
-      </div>
-      <button
-        type="button"
-        className="btn btn-primary mt-2.5 w-full"
-        disabled={!valid}
-        onClick={() => apply([variant], hands, `${name} for the next ${handsText(hands)}, from the next deal.`)}
-      >
-        Play {valid ? handsText(hands) : 'hands'} of {name}
-      </button>
-      <p className="mt-1.5 text-xs text-faint">Starts with the next hand, then the table goes back to Texas Hold’em.</p>
-      <div className="mt-2.5 flex items-center justify-between gap-2">
-        {isPlainHoldem(s.variants) ? (
-          <span />
-        ) : (
-          <button type="button" className="btn btn-secondary btn-sm" onClick={() => apply(['holdem'], 0, 'Back to Texas Hold’em from the next deal.')}>
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" className="btn btn-primary btn-sm" onClick={onChange}>
+          Change game
+        </button>
+        {!isPlainHoldem(view.settings.variants) && (
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => sendGames(['holdem'], 0, 'Back to Texas Hold’em from the next deal.') && onDone()}
+          >
             Back to Hold’em now
           </button>
         )}
         <button
           type="button"
-          className="text-xs font-medium text-muted underline decoration-line underline-offset-2 hover:text-ink"
+          className="ml-auto text-xs font-medium text-muted underline decoration-line underline-offset-2 hover:text-ink"
           onClick={() => {
             onDone();
             useUI.getState().openModal('settings');
@@ -470,6 +459,49 @@ function ChangeGame({ view, onDone }: { view: RoomView; onDone: () => void }) {
           All game settings
         </button>
       </div>
+      <p className="mt-2 text-xs text-faint">Play the next few hands as another game. Each one comes with its rules.</p>
+    </div>
+  );
+}
+
+/** The host's shortcut: play the next N hands as another game. Every game is listed with how it is played. */
+function ChangeGame({ view, onBack, onDone }: { view: RoomView; onBack: () => void; onDone: () => void }) {
+  const s = view.settings;
+  const [variant, setVariant] = useState<VariantId>(s.variants.find((id) => id !== 'holdem') ?? 'omaha');
+  const [hands, setHands] = useState(s.variantHands || 10);
+  const valid = Number.isInteger(hands) && hands >= 1 && hands <= SETTINGS_LIMITS.variantHands.max;
+  const name = variantRules(variant).name;
+  return (
+    <div>
+      <div className="flex items-center gap-1.5">
+        <button type="button" className="btn btn-ghost btn-sm h-7 w-7 !p-0" onClick={onBack} aria-label="Back to the current game">
+          <ArrowLeft size={15} />
+        </button>
+        <p className="text-sm font-semibold text-ink">Change game</p>
+      </div>
+      <div className="mt-2 flex items-center gap-2 text-sm text-muted">
+        Play the next
+        <NumberInput className="w-[4.5rem]" value={hands} onChange={setHands} invalid={!valid} ariaLabel="Number of hands" />
+        hands as
+      </div>
+      <p className="mt-1.5 text-xs text-faint">Every game says how it is played. Scroll for more.</p>
+      <VariantPicker
+        className="mt-2"
+        listClassName="max-h-[min(46dvh,25rem)]"
+        modes={false}
+        hide={['holdem']}
+        value={[variant]}
+        onChange={(v) => v[0] && setVariant(v[0])}
+      />
+      <button
+        type="button"
+        className="btn btn-primary mt-2.5 w-full"
+        disabled={!valid}
+        onClick={() => sendGames([variant], hands, `${name} for the next ${handsText(hands)}, from the next deal.`) && onDone()}
+      >
+        Play {valid ? handsText(hands) : 'hands'} of {name}
+      </button>
+      <p className="mt-1.5 text-xs text-faint">Starts with the next hand, then the table goes back to Texas Hold’em.</p>
     </div>
   );
 }

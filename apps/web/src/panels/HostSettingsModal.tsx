@@ -397,14 +397,14 @@ function GameSection({
   const bb = view.blinds.bb;
   const fee = draft.redrawFeeBB;
   const potLimitGames = draft.variants.filter((id) => suggestsPotLimit([id])).map((id) => variantRules(id).name);
-  // The full list is long: it opens when the host asks for it, so the other settings stay in reach.
+  // The full list, with every game explained, is long: it opens when the host asks for it, so the other settings stay in reach.
   const [choosing, setChoosing] = useState(false);
 
   return (
     <Section title="Game">
       <NowPlaying view={view} />
       {choosing ? (
-        <VariantPicker value={draft.variants} onChange={controls.setVariants} />
+        <VariantPicker value={draft.variants} onChange={controls.setVariants} listClassName="max-h-[min(56dvh,30rem)]" />
       ) : (
         <>
           <VariantPicker value={draft.variants} readOnly />
