@@ -199,6 +199,7 @@ export class Room implements RoomApi, Ctx {
     if (handLive(s)) {
       const h = s.hand!;
       for (const t of [h.deadline, h.botAt, h.advanceAt, h.ritDeadline]) if (t !== null) times.push(t);
+      for (const b of h.botChoices) times.push(b.at);
     }
     return times.length > 0 ? Math.min(...times) : null;
   }

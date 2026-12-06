@@ -6,24 +6,39 @@
 import {
   advance,
   applyAction,
+  applyChoice,
   buildHandRecord,
   chipsInMiddle,
+  choiceFor,
   declineRunItTwice,
+  defaultChoice,
   finalStacks,
   forceAction,
+  forceChoices,
   legalActionsFor,
   runoutEquity,
   shuffleDeck,
   startHand,
   voteRunItTwice,
+  type HandSeatState,
   type HandState,
   type HandWaiting,
   type PlayerAction,
   type StepResult,
 } from '../engine';
-import { botRunItTwiceVote, botThinkTimeMs, decideBotAction, type BotContext } from '../bots';
-import type { BotLevel, Street } from '../protocol';
 import {
+  botRunItTwiceVote,
+  botThinkTimeMs,
+  decideBotAction,
+  decideBotChoice,
+  type BotChoiceContext,
+  type BotContext,
+} from '../bots';
+import type { BotLevel, ChoiceKind } from '../protocol';
+import { STREETS, variantRules, type VariantId } from '../variants';
+import {
+  BOT_DISCARD_MS,
+  BOT_QUICK_CHOICE_MS,
   DEAL_RESUME_DELAY_MS,
   DISCONNECTED_FALLBACK_MS,
   MAX_STEPS_PER_CALL,
@@ -33,6 +48,7 @@ import {
   SHOWDOWN_DELAY_MS,
   STREET_DELAY_MS,
 } from './constants';
+import { gameName, HOLDEM_NAME } from './format';
 import { applyStack, leaveSeat } from './seats';
 import {
   emptyStats,
@@ -148,6 +164,21 @@ function syncSchedule(c: Ctx): void {
   if (handLive(s)) {
     const h = s.hand!;
     const w = h.state.waiting;
+    if (w.kind === 'choice' && s.settings.turnTimeSec === 0) {
+      // No clock, but nobody offline may hold the table up for ever.
+      const offline = offlineChoosers(s, w.seats).length > 0;
+      if (offline && h.deadline === null) {
+        h.deadline = c.now + DISCONNECTED_FALLBACK_MS;
+        h.totalMs = DISCONNECTED_FALLBACK_MS;
+        h.fallback = true;
+        c.touch();
+      } else if (!offline && h.fallback) {
+        h.deadline = null;
+        h.totalMs = null;
+        h.fallback = false;
+        c.touch();
+      }
+    }
     if (w.kind === 'action') {
       const p = playerOfHandSeat(s, w.seat);
       if (p && !p.isBot) {
@@ -202,16 +233,10 @@ function step(c: Ctx): boolean {
       }
       if (h.deadline === null || h.deadline > now) return false;
       const ok = applyStep(c, forceAction(st));
-      if (ok) {
-        p.timeouts += 1;
-        const limit = s.settings.awayAfterTimeouts;
-        if (limit > 0 && p.timeouts >= limit && !p.away) {
-          p.away = true;
-          p.timeouts = 0;
-        }
-      }
+      if (ok) countTimeout(s, p);
       return ok;
     }
+    if (w.kind === 'choice') return choiceStep(c, w.seats);
     if (w.kind === 'ritVote') {
       for (const seat of w.seats) {
         const p = playerOfHandSeat(s, seat);
@@ -234,6 +259,63 @@ function step(c: Ctx): boolean {
   return false;
 }
 
+/** A human ran out of time: enough of that in a row and they are marked away. */
+function countTimeout(s: RoomState, p: PlayerRec): void {
+  p.timeouts += 1;
+  const limit = s.settings.awayAfterTimeouts;
+  if (limit > 0 && p.timeouts >= limit && !p.away) {
+    p.away = true;
+    p.timeouts = 0;
+  }
+}
+
+/** Undecided humans who are really at the table (not away or leaving: those are answered at once). */
+function activeChoosers(s: RoomState, seats: number[]): { seat: number; p: PlayerRec }[] {
+  return seats
+    .map((seat) => ({ seat, p: playerOfHandSeat(s, seat) }))
+    .filter((x): x is { seat: number; p: PlayerRec } => !!x.p && !x.p.isBot && !x.p.removed && x.p.leaving === null && !x.p.away);
+}
+
+/** Of those, the ones without a connection. */
+function offlineChoosers(s: RoomState, seats: number[]): { seat: number; p: PlayerRec }[] {
+  return activeChoosers(s, seats).filter((x) => !isConnected(s, x.p));
+}
+
+/** One due thing in a choice phase, where every listed seat decides on its own. */
+function choiceStep(c: Ctx, seats: number[]): boolean {
+  const s = c.s;
+  const h = s.hand!;
+  for (const seat of seats) {
+    const p = playerOfHandSeat(s, seat);
+    if (!p || p.removed || p.leaving !== null || p.away) return autoChoose(c, seat);
+  }
+  for (const b of h.botChoices) {
+    const p = playerOfHandSeat(s, b.seat);
+    if (b.at <= c.now && p?.isBot && seats.includes(b.seat)) return botChoose(c, p, b.seat);
+  }
+  if (h.deadline === null || h.deadline > c.now) return false;
+  if (h.fallback) {
+    // Only the offline players ran out of time; the others have no clock.
+    const late = offlineChoosers(s, seats)[0];
+    if (!late) return false;
+    const ok = autoChoose(c, late.seat);
+    if (ok) countTimeout(s, late.p);
+    return ok;
+  }
+  const late = activeChoosers(s, seats).map((x) => x.p);
+  const ok = applyStep(c, forceChoices(h.state, c.deps.randomInt));
+  if (ok) for (const p of late) countTimeout(s, p);
+  return ok;
+}
+
+/** The default decision for `seat`, as for a timeout or an away player. */
+function autoChoose(c: Ctx, seat: number): boolean {
+  const st = c.s.hand!.state;
+  const choice = defaultChoice(st, seat, c.deps.randomInt);
+  if (!choice) return false;
+  return applyStep(c, applyChoice(st, seat, choice, c.deps.randomInt, { auto: true }));
+}
+
 /** Take a successful engine transition: events, timers, completion. */
 export function applyStep(c: Ctx, r: StepResult): boolean {
   if (!r.ok) return false;
@@ -253,13 +335,20 @@ function onTransition(c: Ctx, prev: HandWaiting): void {
   const h = s.hand!;
   const st = h.state;
   const w = st.waiting;
+  // Another decision of the same choice phase came in: its clocks keep running.
+  const samePhase = w.kind === 'choice' && prev.kind === 'choice' && prev.choice === w.choice;
+  const kept = { deadline: h.deadline, totalMs: h.totalMs, fallback: h.fallback };
   h.deadline = null;
   h.totalMs = null;
   h.fallback = false;
   h.botAt = null;
   h.advanceAt = null;
+  h.botChoices = w.kind === 'choice' && samePhase ? h.botChoices.filter((b) => w.seats.includes(b.seat)) : [];
   if (w.kind !== 'ritVote') h.ritDeadline = null;
-  if (w.kind === 'action') {
+  if (w.kind === 'choice') {
+    if (samePhase) Object.assign(h, kept);
+    else startChoiceClocks(c, w.choice, w.seats);
+  } else if (w.kind === 'action') {
     const p = playerOfHandSeat(s, w.seat);
     if (p?.isBot) {
       const ctx = botContext(st, w.seat, p.botLevel ?? 'medium');
@@ -290,10 +379,24 @@ function onTransition(c: Ctx, prev: HandWaiting): void {
   updateEquity(c);
 }
 
+/** A new choice phase: the humans' clock, and when each bot answers. */
+function startChoiceClocks(c: Ctx, kind: ChoiceKind, seats: number[]): void {
+  const s = c.s;
+  const h = s.hand!;
+  const timing = kind === 'discard' ? BOT_DISCARD_MS : BOT_QUICK_CHOICE_MS;
+  const bots = seats.filter((seat) => playerOfHandSeat(s, seat)?.isBot);
+  h.botChoices = bots.map((seat, k) => ({ seat, at: c.now + timing.min + c.deps.randomInt(timing.spread + 1) + k * timing.stagger }));
+  const turn = s.settings.turnTimeSec;
+  if (turn > 0 && bots.length < seats.length) {
+    h.deadline = c.now + turn * 1000;
+    h.totalMs = turn * 1000;
+  }
+}
+
 function updateEquity(c: Ctx): void {
   const h = c.s.hand!;
   const st = h.state;
-  if (!c.s.settings.showEquity || !st.runout || st.waiting.kind === 'complete') {
+  if (!c.s.settings.showEquity || !st.runout || !st.faceUp || st.waiting.kind === 'complete') {
     h.equity = null;
     h.equityKey = null;
     return;
@@ -314,7 +417,11 @@ function safeBotVote(c: Ctx, level: BotLevel): boolean {
 
 // ───────── Bots ─────────
 
-const STREETS: Street[] = ['preflop', 'flop', 'turn', 'river'];
+/** Dealt-in players from `idx` clockwise to the button: 0 = button, 1 = cutoff, n-1 = small blind. */
+function seatsFromButton(st: HandState, idx: number): number {
+  const buttonIdx = st.seats.findIndex((p) => p.seat === st.buttonSeat);
+  return buttonIdx >= 0 ? (buttonIdx - idx + st.seats.length) % st.seats.length : 0;
+}
 
 /** Exactly what a player in `seat` can see, in the shape the bot brain wants. */
 export function botContext(st: HandState, seat: number, level: BotLevel): BotContext | null {
@@ -323,8 +430,10 @@ export function botContext(st: HandState, seat: number, level: BotLevel): BotCon
   const me = st.seats[idx];
   if (!legal || !me) return null;
   const n = st.seats.length;
-  const buttonIdx = st.seats.findIndex((p) => p.seat === st.buttonSeat);
   const liveSeats = st.seats.filter((p) => !p.folded);
+  const opponents = liveSeats.filter((p) => p !== me);
+  const discard = variantRules(st.variant).discard;
+  const redrew = new Set(st.log.filter((a) => a.type === 'redraw').map((a) => a.seat));
   const canAct = (i: number) => {
     const p = st.seats[i];
     return !!p && !p.folded && !p.allIn;
@@ -347,9 +456,15 @@ export function botContext(st: HandState, seat: number, level: BotLevel): BotCon
   if (prevStreet) for (const a of st.log) if (a.street === prevStreet && aggressive(a.type)) lastAggPrev = a.seat;
   return {
     level,
-    hole: [me.cards[0], me.cards[1]],
+    variant: st.variant,
+    betLimit: st.options.betLimit,
+    hole: me.cards.slice(),
     board: (st.boards[0] ?? []).slice(),
+    boards: st.boards.map((b) => b.slice()),
     street: st.street,
+    discardsToCome: discard && !st.discardDone ? discard.count : 0,
+    opponentsShown: opponents.map(shownCards),
+    opponentsRedrew: opponents.filter((p) => redrew.has(p.seat)).length,
     legal,
     pot: chipsInMiddle(st),
     currentBet: st.currentBet,
@@ -359,11 +474,40 @@ export function botContext(st: HandState, seat: number, level: BotLevel): BotCon
     playersInHand: liveSeats.length,
     playersWithChips: liveSeats.filter((p) => !p.allIn).length,
     playersBehind: behind,
-    // Dealt-in players from the bot clockwise to the button: 0 = button, 1 = cutoff, n-1 = small blind.
-    seatsFromButton: buttonIdx >= 0 ? (buttonIdx - idx + n) % n : 0,
+    seatsFromButton: seatsFromButton(st, idx),
     tableSize: n,
     raisesThisRound: st.log.filter((a) => a.street === st.street && aggressive(a.type)).length,
     wasAggressor: lastAggPrev === seat,
+  };
+}
+
+/** A seat's hole cards that everyone can see. */
+function shownCards(p: HandSeatState): HandSeatState['cards'] {
+  return p.cards.filter((_, k) => p.shown[k]);
+}
+
+/** What a player in `seat` can see while it has a choice to make, for the bot brain. */
+export function botChoiceContext(st: HandState, seat: number, level: BotLevel): BotChoiceContext | null {
+  const ask = choiceFor(st, seat);
+  const idx = st.seats.findIndex((p) => p.seat === seat);
+  const me = st.seats[idx];
+  if (!ask || !me) return null;
+  return {
+    level,
+    variant: st.variant,
+    kind: ask.kind,
+    count: ask.count,
+    cost: ask.cost,
+    hole: me.cards.slice(),
+    board: (st.boards[0] ?? []).slice(),
+    boards: st.boards.map((b) => b.slice()),
+    street: st.street,
+    pot: chipsInMiddle(st),
+    stack: me.stack,
+    bigBlind: st.blinds.bb,
+    playersInHand: st.seats.filter((p) => !p.folded).length,
+    seatsFromButton: seatsFromButton(st, idx),
+    tableSize: st.seats.length,
   };
 }
 
@@ -386,6 +530,19 @@ function botAct(c: Ctx, p: PlayerRec, seat: number): boolean {
     r = null;
   }
   if (!r || !r.ok) r = forceAction(st);
+  return applyStep(c, r);
+}
+
+function botChoose(c: Ctx, p: PlayerRec, seat: number): boolean {
+  const st = c.s.hand!.state;
+  let r: StepResult | null = null;
+  try {
+    const ctx = botChoiceContext(st, seat, p.botLevel ?? 'medium');
+    if (ctx) r = applyChoice(st, seat, decideBotChoice(ctx, c.deps.randomInt), c.deps.randomInt);
+  } catch {
+    r = null;
+  }
+  if (!r || !r.ok) return autoChoose(c, seat);
   return applyStep(c, r);
 }
 
@@ -453,16 +610,24 @@ export function deal(c: Ctx): void {
   const { players, button } = seatingFor(c, eligiblePlayers(s));
   const lvl = levelBlinds(s.settings, s.blinds.level);
   const n = s.handCount + 1;
+  const variant = nextVariant(s);
+  const rules = variantRules(variant);
+  // Too many players for one deck of this game: this one hand is Hold'em, and still counts as a hand of the run.
+  const fallback = players.length > rules.maxPlayers;
+  const dealt = fallback ? variantRules('holdem') : rules;
   const { state, events } = startHand({
     n,
+    variant: dealt.id,
     players: players.map((p) => ({ seat: p.seat!, playerId: p.id, stack: p.stack })),
     buttonSeat: button,
     blinds: { sb: lvl.sb, bb: lvl.bb, ante: lvl.ante, anteType: s.settings.anteType },
-    deck: shuffleDeck(c.deps.randomInt),
+    deck: shuffleDeck(c.deps.randomInt, dealt.deck),
     options: {
       runItTwice: s.settings.runItTwice,
       autoMuck: s.settings.autoMuck,
       sevenDeuceBounty: s.settings.sevenDeuceBounty,
+      betLimit: s.settings.betLimit,
+      redrawFee: s.settings.redrawFeeBB * lvl.bb,
     },
   });
   s.hand = {
@@ -476,6 +641,7 @@ export function deal(c: Ctx): void {
     fallback: false,
     botAt: null,
     advanceAt: null,
+    botChoices: [],
     ritDeadline: null,
     equity: null,
     equityKey: null,
@@ -484,8 +650,39 @@ export function deal(c: Ctx): void {
   s.nextHandAt = null;
   if (!s.blinds.orbit) s.blinds.orbit = { size: players.length, done: 0 };
   for (const e of events) c.event(e);
+  if (fallback) c.notice(`${gameName(variant)} needs ${countWord(rules.maxPlayers)} players or fewer, so this hand is ${HOLDEM_NAME}.`);
+  advanceRotation(c);
   c.touch();
   onTransition(c, { kind: 'complete' });
+}
+
+/** The game the next hand is dealt as (before the check for too many players). */
+export function nextVariant(s: RoomState): VariantId {
+  const list = s.settings.variants;
+  return list[s.variantDealt % list.length] ?? 'holdem';
+}
+
+/**
+ * A hand of the run was dealt. After the last of `settings.variantHands`
+ * hands the table goes back to no-limit Hold'em by itself, right away, so
+ * the settings already say so while that last hand is played.
+ */
+function advanceRotation(c: Ctx): void {
+  const s = c.s;
+  const st = s.settings;
+  s.variantDealt += 1;
+  if (st.variantHands === 0 || s.variantDealt < st.variantHands) return;
+  const what = st.variants.length === 1 ? gameName(st.variants[0]!) : 'the mix';
+  const next = st.betLimit === 'potLimit' ? `no-limit ${HOLDEM_NAME}` : HOLDEM_NAME;
+  s.settings = { ...st, variants: ['holdem'], variantHands: 0, betLimit: 'noLimit' };
+  s.variantDealt = 0;
+  c.notice(`Last hand of ${what}. The next hand is ${next}.`);
+}
+
+const COUNT_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
+
+function countWord(n: number): string {
+  return COUNT_WORDS[n] ?? String(n);
 }
 
 // ───────── End of a hand ─────────

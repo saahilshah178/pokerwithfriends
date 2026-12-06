@@ -175,7 +175,7 @@ function simulateRoom(seed: number, targetHands: number, seen: Set<string>): { c
     if (roll < 76 && c) {
       const you = h.view(c).you;
       if (you.mustVoteRit) h.send(c, { type: 'ritVote', agree: rnd(2) === 0 });
-      else if (you.canShow && rnd(2) === 0) h.send(c, { type: 'show', cards: (['both', 0, 1] as const)[rnd(3)] });
+      else if (you.canShow && rnd(2) === 0) h.send(c, { type: 'show', cards: (['all', 0, 1] as const)[rnd(3)] });
       else if (you.canRabbit) h.send(c, { type: 'rabbit' });
       else if (you.seat === null) h.send(c, { type: 'sit', seat: rnd(10) });
       else if (rnd(3) === 0) h.send(c, { type: 'away', away: rnd(2) === 0 });

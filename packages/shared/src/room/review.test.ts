@@ -922,7 +922,7 @@ describe('review: view consistency', () => {
           const you = h.view(c).you;
           const errs = h.errors(c).length;
           if (you.canShow && rng(3) === 0) {
-            h.send(c, { type: 'show', cards: 'both' });
+            h.send(c, { type: 'show', cards: 'all' });
             expect(h.errors(c).length).toBe(errs);
           }
           if (!you.canShow && h.state.hand?.state.waiting.kind === 'complete') {

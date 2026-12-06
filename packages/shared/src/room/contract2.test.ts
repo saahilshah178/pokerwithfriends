@@ -130,7 +130,7 @@ describe('looking at cards after a hand', () => {
     const later = h.state.nextHandAt!;
     expect(later).toBe(h.now + 20_000);
     const s2 = conns.find((x) => h.view(x).you.canShow);
-    if (s2) h.send(s2, { type: 'show', cards: 'both' });
+    if (s2) h.send(s2, { type: 'show', cards: 'all' });
     expect(h.state.nextHandAt).toBe(later);
   });
 
@@ -426,7 +426,7 @@ describe('protocol 2 and old rooms', () => {
       h.room.syncConnections([...h.live.keys()], h.now);
       h.room.takeOutgoing();
       const s = h.state;
-      expect(s.v).toBe(2);
+      expect(s.v).toBe(3);
       expect(s.settings).toMatchObject({ rebuy: mode, stats: true, handHistory: true });
       expect(s.settings).not.toHaveProperty('maxRebuys');
       expect(s).not.toHaveProperty('log');
@@ -443,7 +443,7 @@ describe('protocol 2 and old rooms', () => {
   it('unknown or future snapshot versions are rejected', () => {
     const h = new Harness();
     const snap = h.room.snapshot();
-    for (const v of [0, 3, 999, '2', null]) expect(() => restoreRoom({ ...snap, v } as unknown as RoomSnapshot, h.deps)).toThrow();
+    for (const v of [0, 4, 999, '3', null]) expect(() => restoreRoom({ ...snap, v } as unknown as RoomSnapshot, h.deps)).toThrow();
     expect(() => restoreRoom(JSON.parse(JSON.stringify(snap)) as RoomSnapshot, h.deps)).not.toThrow();
   });
 });

@@ -67,7 +67,7 @@ describe('a full hand, message by message', () => {
         else expect(seat.cards).toEqual([null, null]);
       }
     }
-    expect(h.view(actor).you.legal).toEqual({ canCheck: false, callAmount: 20, canRaise: true, minRaiseTo: 40, maxRaiseTo: 2000 });
+    expect(h.view(actor).you.legal).toEqual({ canCheck: false, callAmount: 20, canRaise: true, minRaiseTo: 40, maxRaiseTo: 2000, maxIsAllIn: true });
 
     // Wrong player, stale seq, illegal action.
     const other = conns.find((c) => c !== actor)!;

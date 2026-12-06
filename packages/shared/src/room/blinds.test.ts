@@ -41,7 +41,7 @@ describe('blind schedules', () => {
     const ev = allEvents(h, 'h');
     const up = ev.findIndex((e) => e.t === 'blindsUp');
     expect(ev[up]).toEqual({ t: 'blindsUp', level: 2, sb: 20, bb: 40, ante: 0 });
-    expect(ev[up + 1]).toEqual({ t: 'handStart', n: 3 });
+    expect(ev[up + 1]).toEqual({ t: 'handStart', n: 3, variant: 'holdem' });
     expect(ev.some((e) => e.t === 'notice')).toBe(false);
   });
 

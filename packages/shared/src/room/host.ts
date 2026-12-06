@@ -250,6 +250,8 @@ function updateSettings(c: Ctx, connId: string, m: Msg): void {
   if (changes.length === 0) return;
   s.settings = next;
   s.seatRequests = s.seatRequests.filter((r) => r.seat < next.maxSeats);
+  // A new choice of games (or run length) starts from its first game with the next deal.
+  if (next.variants.join() !== before.variants.join() || next.variantHands !== before.variantHands) s.variantDealt = 0;
 
   // Before the first hand, the host can still set up the table for everyone who has sat down.
   if (s.phase === 'lobby' && s.handCount === 0 && s.hand === null) {
@@ -334,6 +336,7 @@ function newGame(c: Ctx): void {
   s.handCount = 0;
   s.hand = null;
   s.buttonSeat = null;
+  s.variantDealt = 0;
   s.blinds = emptyBlindProgress();
   s.result = null;
   s.stopAfterHand = false;

@@ -195,7 +195,7 @@ describe('views say what is about to happen', () => {
     h.send(winner, { type: 'show', cards: 1 });
     expect(h.view(winner).you.shownCards).toEqual([false, true]);
     expect(h.view(folder).you.shownCards).toEqual([false, false]);
-    h.send(winner, { type: 'show', cards: 'both' });
+    h.send(winner, { type: 'show', cards: 'all' });
     expect(h.view(winner).you.shownCards).toEqual([true, true]);
     expect(h.view(winner).you.canShow).toBe(false);
     expect(h.internalErrors).toEqual([]);

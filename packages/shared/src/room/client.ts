@@ -1,7 +1,9 @@
 /** Server side of every `ClientMessage` except `hello` (see room.ts) and `host` (see host.ts). */
 import {
   applyAction,
+  applyChoice,
   canRabbitHunt,
+  choiceFor,
   rabbitHunt,
   showCards,
   summarizeHand,
@@ -12,6 +14,7 @@ import {
   type StoredHandRecord,
 } from '../engine';
 import { MAX_CHAT_LENGTH, type ChatMessage } from '../protocol';
+import type { PlayerChoice } from '../variants';
 import {
   CHAT_HISTORY,
   CHAT_RATE_COUNT,
@@ -45,6 +48,8 @@ export function handleClientMessage(c: Ctx, connId: string, p: PlayerRec, m: Msg
       return act(c, connId, p, m);
     case 'timeChip':
       return timeChip(c, connId, p);
+    case 'choose':
+      return choose(c, connId, p, m);
     case 'show':
       return show(c, connId, p, m);
     case 'ritVote':
@@ -128,15 +133,43 @@ function act(c: Ctx, connId: string, p: PlayerRec, m: Msg): void {
   applyStep(c, r);
 }
 
+function choose(c: Ctx, connId: string, p: PlayerRec, m: Msg): void {
+  const s = c.s;
+  if (!isInt(m.hand)) return c.error(connId, 'bad_request', '`choose` needs the hand number');
+  const h = s.hand;
+  // Late answers (an old hand, or a decision already made or forced) are ignored silently.
+  if (!h || !handLive(s) || m.hand !== h.state.n) return;
+  const seat = handSeatOf(s, p.id);
+  const ask = seat === null ? null : choiceFor(h.state, seat);
+  if (seat === null || !ask) return;
+  let choice: PlayerChoice;
+  if (ask.kind === 'redraw') {
+    if (typeof m.redraw !== 'boolean') return c.error(connId, 'bad_request', '`redraw` must be true or false');
+    choice = { kind: 'redraw', redraw: m.redraw };
+  } else {
+    const cards = m.cards;
+    if (!Array.isArray(cards) || cards.length !== ask.count || !cards.every(isInt) || new Set(cards).size !== cards.length) {
+      return c.error(connId, 'bad_request', `\`cards\` must list ${ask.count} different card${ask.count === 1 ? '' : 's'}`);
+    }
+    choice = { kind: ask.kind, cards: cards.slice() };
+  }
+  const r = applyChoice(h.state, seat, choice, c.deps.randomInt);
+  if (!r.ok) return c.error(connId, r.code === 'not_your_turn' ? 'not_your_turn' : 'illegal_action', r.error);
+  p.timeouts = 0;
+  applyStep(c, r);
+}
+
 function timeChip(c: Ctx, connId: string, p: PlayerRec): void {
   const s = c.s;
   const h = s.hand;
   const seat = handSeatOf(s, p.id);
   const w = h?.state.waiting;
-  if (!h || !handLive(s) || seat === null || w?.kind !== 'action' || w.seat !== seat) {
+  const deciding = seat !== null && w?.kind === 'choice' && w.seats.includes(seat);
+  if (!h || !handLive(s) || seat === null || !(deciding || (w?.kind === 'action' && w.seat === seat))) {
     return c.error(connId, 'not_allowed', 'Time chips can only be used on your turn');
   }
-  if (h.deadline === null) return c.error(connId, 'not_allowed', 'There is no clock running');
+  // In a choice phase the fallback deadline is only for players who are offline.
+  if (h.deadline === null || (deciding && h.fallback)) return c.error(connId, 'not_allowed', 'There is no clock running');
   if (p.timeChips <= 0) return c.error(connId, 'not_allowed', 'You have no time chips left');
   const extra = s.settings.timeChipSec * 1000;
   p.timeChips -= 1;
@@ -166,12 +199,14 @@ function afterHandStep(c: Ctx, r: StepResult, viewMs: number): boolean {
 function show(c: Ctx, connId: string, p: PlayerRec, m: Msg): void {
   const s = c.s;
   const which = m.cards;
-  if (which !== 'both' && which !== 0 && which !== 1) return c.error(connId, 'bad_request', '`cards` must be "both", 0 or 1');
+  if (which !== 'all' && !isInt(which)) return c.error(connId, 'bad_request', '`cards` must be "all" or a card index');
   const h = s.hand;
   const seat = handSeatOf(s, p.id);
   if (!s.settings.allowShowCards || !h || h.state.waiting.kind !== 'complete' || seat === null) {
     return c.error(connId, 'not_allowed', 'You cannot show cards now');
   }
+  const held = h.state.seats.find((x) => x.seat === seat)?.cards.length ?? 0;
+  if (which !== 'all' && (which < 0 || which >= held)) return c.error(connId, 'bad_request', 'No such card');
   if (!afterHandStep(c, showCards(h.state, seat, which), SHOW_VIEW_MS)) c.error(connId, 'not_allowed', 'Those cards are already shown');
 }
 
