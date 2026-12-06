@@ -19,3 +19,9 @@ export function cardSuit(card: Card): Suit {
 export function rankValue(rank: Rank): number {
   return RANKS.indexOf(rank) + 2;
 }
+
+/** Hearts and diamonds are red (Red River). */
+export function isRedCard(card: Card): boolean {
+  const s = card[1];
+  return s === 'h' || s === 'd';
+}

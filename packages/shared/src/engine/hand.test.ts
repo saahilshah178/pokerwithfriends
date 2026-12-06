@@ -24,7 +24,7 @@ describe('positions and blinds', () => {
     expect(g.seat(3).bet).toBe(5);
     expect(g.seat(0).bet).toBe(10);
     expect(g.toAct).toBe(3);
-    expect(g.legal(3)).toEqual({ canCheck: false, callAmount: 5, canRaise: true, minRaiseTo: 20, maxRaiseTo: 1000 });
+    expect(g.legal(3)).toEqual({ canCheck: false, callAmount: 5, canRaise: true, minRaiseTo: 20, maxRaiseTo: 1000, maxIsAllIn: true });
     expect(g.legal(0)).toBeNull();
     expect(g.events.map((e) => e.t)).toEqual(['handStart', 'post', 'post', 'deal']);
     g.act(3, 'call');
@@ -123,7 +123,7 @@ describe('bet sizing', () => {
     expect(g.legal(2)).toMatchObject({ canRaise: true, minRaiseTo: 240 });
     g.act(2, 'call');
     expect(g.toAct).toBe(0);
-    expect(g.legal(0)).toEqual({ canCheck: false, callAmount: 50, canRaise: false, minRaiseTo: 0, maxRaiseTo: 0 });
+    expect(g.legal(0)).toEqual({ canCheck: false, callAmount: 50, canRaise: false, minRaiseTo: 0, maxRaiseTo: 0, maxIsAllIn: true });
     expect(g.try(0, { type: 'raise', amount: 1000 })).toMatchObject({ ok: false, code: 'illegal_action' });
     g.act(0, 'call');
     expect(g.state.waiting.kind).toBe('advance');
@@ -380,7 +380,7 @@ describe('short blinds heads-up', () => {
   it('big blind all-in for less: small blind only has to match it', () => {
     const g = new Game({ players: [[0, 7], [3, 1000]], button: 3 });
     expect(g.toAct).toBe(3);
-    expect(g.legal(3)).toEqual({ canCheck: false, callAmount: 2, canRaise: false, minRaiseTo: 0, maxRaiseTo: 0 });
+    expect(g.legal(3)).toEqual({ canCheck: false, callAmount: 2, canRaise: false, minRaiseTo: 0, maxRaiseTo: 0, maxIsAllIn: true });
     g.act(3, 'call');
     expect(g.state.pots).toEqual([{ amount: 14, eligible: [0, 3] }]);
     expect(g.state.stage).toBe('runout');
@@ -686,6 +686,7 @@ describe('views and records', () => {
     const s2 = summarizeHand(rec, 'p2');
     expect(s2).toEqual({
       n: 1,
+      variant: 'holdem',
       endedAt: 20,
       totalPot: 173,
       board: cards('2c 5d 8h 9s 3c'),

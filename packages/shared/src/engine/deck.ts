@@ -10,16 +10,30 @@ import { RANKS, SUITS, type Card } from '../cards';
  */
 export type RandomInt = (maxExclusive: number) => number;
 
-/** A fresh, ordered 52-card deck (2c, 2d, 2h, 2s, 3c, … As). */
-export function createDeck(): Card[] {
+/**
+ * Which deck a variant is played with (`VariantRules.deck`).
+ * 'full': 52 cards. 'short': the 36 cards from sixes up (Short Deck).
+ */
+export type DeckKind = 'full' | 'short';
+
+/** Lowest rank index in a deck of this kind (0 = deuce, 4 = six). */
+export function lowestRankIndex(kind: DeckKind = 'full'): number {
+  return kind === 'short' ? 4 : 0;
+}
+
+/**
+ * A fresh, ordered deck: 2c, 2d, 2h, 2s, 3c, … As (52 cards), or for 'short'
+ * 6c, 6d, … As (36 cards).
+ */
+export function createDeck(kind: DeckKind = 'full'): Card[] {
   const deck: Card[] = [];
-  for (const r of RANKS) for (const s of SUITS) deck.push(`${r}${s}`);
+  for (const r of RANKS.slice(lowestRankIndex(kind))) for (const s of SUITS) deck.push(`${r}${s}`);
   return deck;
 }
 
-/** Returns a new 52-card deck shuffled with Fisher–Yates using `randomInt`. */
-export function shuffleDeck(randomInt: RandomInt): Card[] {
-  const deck = createDeck();
+/** Returns a new deck of this kind shuffled with Fisher–Yates using `randomInt`. */
+export function shuffleDeck(randomInt: RandomInt, kind: DeckKind = 'full'): Card[] {
+  const deck = createDeck(kind);
   shuffleInPlace(deck, randomInt);
   return deck;
 }
