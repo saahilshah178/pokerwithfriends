@@ -34,9 +34,9 @@ export function cleanName(raw: unknown): string {
 
 // ───────── Games ─────────
 
-/** A game's name as players read it, typographic apostrophe included ("Texas Hold’em"). */
+/** A game's name as players read it. */
 export function gameName(id: VariantId): string {
-  return variantRules(id).name.replace(/'/g, '’');
+  return variantRules(id).name;
 }
 
 export const HOLDEM_NAME = gameName('holdem');

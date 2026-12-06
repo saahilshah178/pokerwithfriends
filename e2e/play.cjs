@@ -65,11 +65,21 @@ async function handNumber(page) {
   return match ? Number(match[1]) : 0;
 }
 
+const choiceShots = new Set();
+/** With --shots: one screenshot of the first choice step on a desktop and on a phone screen. */
+async function shootChoice(player) {
+  const key = player.mobile ? 'mobile' : 'desktop';
+  if (!SHOTS || choiceShots.has(key)) return;
+  choiceShots.add(key);
+  await player.page.screenshot({ path: `${SHOTS}/2-choice-${key}.png` });
+}
+
 /** Answer a choice step (trade cards in, discard, turn a card face up) if this player is being asked. */
 async function chooseIfAsked(player, roll) {
   const { page } = player;
   const keep = page.getByRole('button', { name: /^Keep my cards/ }).first();
   if (await keep.isVisible().catch(() => false)) {
+    await shootChoice(player);
     const trade = page.getByRole('button', { name: /^Trade in/ }).first();
     await (roll < 0.4 ? trade : keep).click({ timeout: 2000 }).catch(() => {});
     return 'redraw';
@@ -88,6 +98,7 @@ async function chooseIfAsked(player, roll) {
       await cards.nth(index).click({ timeout: 2000 }).catch(() => {});
     }
   }
+  await shootChoice(player);
   await confirm.click({ timeout: 2000 }).catch(() => {});
   return 'choice';
 }

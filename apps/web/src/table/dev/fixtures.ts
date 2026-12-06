@@ -777,7 +777,7 @@ const hollywoodChoice = choiceFixture({
 
 const faceUpFlop: Fixture = {
   id: 'face-up-flop',
-  label: "Face-Up Hold'em on the flop: exposed cards",
+  label: 'Face-Up Hold’em on the flop: exposed cards',
   group: 'Variants',
   build: () =>
     room({

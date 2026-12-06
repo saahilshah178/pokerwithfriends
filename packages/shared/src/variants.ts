@@ -93,7 +93,7 @@ export const VARIANTS: Readonly<Record<VariantId, VariantRules>> = {
   holdem: {
     ...BASE,
     id: 'holdem',
-    name: "Texas Hold'em",
+    name: 'Texas Hold’em',
     tagline: 'Two hole cards, five on the board. The classic.',
     rules: [
       'Everyone gets two hole cards.',
