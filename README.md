@@ -105,10 +105,24 @@ node scripts/check-host-controls.mjs
 node scripts/sim.mjs --players 5 --bots 2 --hands 20
 ```
 
+Every game in turn, or a run of some of them with pot-limit betting:
+
+```bash
+node scripts/sim.mjs --players 3 --bots 3 --hands 24 --variants all
+```
+
+```bash
+node scripts/sim.mjs --variants omaha,irish --variant-hands 10 --bet-limit potLimit
+```
+
 Browser test with real pages (needs Playwright available on the machine, plus both dev servers running):
 
 ```bash
 node e2e/play.cjs --players 3 --hands 3
+```
+
+```bash
+node e2e/play.cjs --game "Irish Poker" --hands 3
 ```
 
 ```bash
