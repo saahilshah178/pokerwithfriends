@@ -1,17 +1,20 @@
 import type { RoomView } from '@pwf/shared';
+import { RED_RIVER_MAX_EXTRA, VARIANTS, variantRules } from '@pwf/shared';
 import clsx from 'clsx';
 import { AnimatePresence, motion } from 'motion/react';
 import { useMemo, useRef } from 'react';
+import { PlayingCard } from '../components/PlayingCard';
 import { useChipFormat } from '../lib/format';
 import { usePrefs } from '../store/prefs';
 import { boardBlockHeight, Center } from './Board';
 import { useFx } from './fx';
 import { useElementSize } from './hooks';
 import type { SeatBox, TableLayout } from './layout';
-import { CARD_WIDTH, cardHeight, computeLayout } from './layout';
+import { cardHeight, computeLayout } from './layout';
 import { Overlays } from './Overlays';
 import { ChipStack, DealerButton } from './pieces';
 import { Seat } from './Seat';
+import { seatInHand } from './util';
 import './table.css';
 
 /** The felt, the seats around it, bets, the board and the overlays. Fills its parent. */
@@ -20,9 +23,14 @@ export function Table({ view }: { view: RoomView }) {
   const { width, height } = useElementSize(ref);
   // Seat positions are fixed for everyone; your seat only changes which box gets the large cards.
   const heroSeat = view.you.seat;
+  // Room for the hand's game: your hole cards as dealt (a discard does not shrink your seat) and a red river's extra cards.
+  const rules = variantRules(view.hand?.variant);
+  const holeCards = seatInHand(view.hand, heroSeat) ? rules.holeCards : 2;
+  const boardCards = rules.redRiver ? 5 + RED_RIVER_MAX_EXTRA : 5;
   const layout = useMemo(
-    () => (width > 0 && height > 0 ? computeLayout(width, height, view.settings.maxSeats, heroSeat) : null),
-    [width, height, view.settings.maxSeats, heroSeat],
+    () =>
+      width > 0 && height > 0 ? computeLayout(width, height, view.settings.maxSeats, heroSeat, { holeCards, boardCards }) : null,
+    [width, height, view.settings.maxSeats, heroSeat, holeCards, boardCards],
   );
 
   return (
@@ -36,7 +44,7 @@ function TableContents({ view, layout }: { view: RoomView; layout: TableLayout }
   const fmt = useChipFormat();
   const hand = view.hand;
   const { felt, compact } = layout;
-  const blockH = boardBlockHeight(hand, layout.boardCard, compact);
+  const blockH = boardBlockHeight(hand, layout.boardCard, compact, layout.centerW);
   const potY = layout.boardY - blockH / 2 - (compact ? 16 : 22);
   const seatBy = new Map<number, SeatBox>(layout.seats.map((s) => [s.seat, s]));
   const rail = compact ? 7 : 12;
@@ -94,6 +102,7 @@ function TableContents({ view, layout }: { view: RoomView; layout: TableLayout }
       ))}
 
       <SpectatorEmotes view={view} layout={layout} />
+      <GameAnnouncement view={view} layout={layout} />
       <Flights layout={layout} seatBy={seatBy} potY={potY} fmt={fmt} bb={hand?.bb ?? view.blinds.bb} />
       <Overlays view={view} layout={layout} />
     </>
@@ -127,9 +136,8 @@ function heroRoom(layout: TableLayout, hero: SeatBox): { left: number; right: nu
     block(o.x - o.w / 2, o.y - o.h / 2, o.x + o.w / 2, o.y + o.h / 2);
   }
   // The board and pot.
-  const cw = CARD_WIDTH[layout.boardCard];
   const ch = cardHeight(layout.boardCard);
-  const boardW = cw * 5 + 20;
+  const boardW = layout.boardW;
   block(layout.cx - boardW / 2, layout.boardY - ch / 2 - (layout.compact ? 30 : 44), layout.cx + boardW / 2, layout.boardY + ch / 2 + 30);
   return { left: Math.max(0, left - 10), right: Math.max(0, right - 10) };
 }
@@ -264,6 +272,57 @@ function SpectatorEmotes({ view, layout }: { view: RoomView; layout: TableLayout
           {view.players.find((p) => p.id === id)?.name ?? 'Spectator'}
         </motion.div>
       ))}
+    </div>
+  );
+}
+
+/**
+ * The new game's name over the felt for a few seconds, when a hand is dealt
+ * as a different game than the one before, so nobody is surprised by four
+ * hole cards.
+ */
+function GameAnnouncement({ view, layout }: { view: RoomView; layout: TableLayout }) {
+  const announcement = useFx((s) => s.announcement);
+  const animations = usePrefs((p) => p.animations);
+  const rules = announcement ? VARIANTS[announcement.variant] : null;
+  const potLimit = view.hand?.betLimit === 'potLimit';
+  const width = Math.min(layout.compact ? 260 : 380, layout.width - 24);
+  return (
+    <div
+      className="pointer-events-none absolute z-[35] flex justify-center"
+      style={{ left: layout.cx - width / 2, top: layout.boardY, width, transform: 'translateY(-50%)' }}
+    >
+      <AnimatePresence>
+        {announcement && rules && (
+          <motion.div
+            key={announcement.id}
+            initial={animations ? { opacity: 0, scale: 0.85, y: 8 } : false}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 1.04, transition: { duration: 0.35 } }}
+            transition={{ type: 'spring', stiffness: 380, damping: 26 }}
+            className={clsx(
+              'pwf-announce flex w-full flex-col items-center text-center',
+              layout.compact ? 'gap-1 px-4 py-3' : 'gap-1.5 px-6 py-4',
+            )}
+            role="status"
+          >
+            <div className="text-[10px] font-bold tracking-[0.18em] text-gold uppercase">Now playing</div>
+            <div className={clsx('font-bold text-white', layout.compact ? 'text-lg' : 'text-2xl')}>{rules.name}</div>
+            <div className={clsx('text-white/75', layout.compact ? 'text-xs' : 'text-sm')}>{rules.tagline}</div>
+            <div className="mt-1 flex items-center gap-2 text-[11px] font-semibold text-white/60">
+              <span className="flex" aria-hidden="true">
+                {Array.from({ length: rules.holeCards }, (_, i) => (
+                  <span key={i} style={{ marginLeft: i === 0 ? 0 : -7, transform: `rotate(${(i - (rules.holeCards - 1) / 2) * 7}deg)` }}>
+                    <PlayingCard card={null} size="xs" />
+                  </span>
+                ))}
+              </span>
+              {rules.holeCards} hole cards
+              {potLimit && <span className="rounded-full bg-white/10 px-2 py-0.5 text-white/80">Pot-limit</span>}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

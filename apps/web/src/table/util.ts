@@ -1,4 +1,5 @@
 import type { Card, HandSeatView, HandView, LegalActions, RoomView } from '@pwf/shared';
+import { variantRules } from '@pwf/shared';
 import { formatChips } from '../lib/format';
 
 // ───────── Avatars ─────────
@@ -96,7 +97,10 @@ function joinNames(names: string[]): string {
 export function resultLines(view: RoomView, format: (n: number) => string = formatChips): string[] {
   const hand = view.hand;
   if (!hand?.results || hand.results.length === 0) return [];
-  const twoBoards = hand.boards.length > 1;
+  // Results on two boards: the two boards of Double Board, or the two runs of a hand run twice.
+  // (A Double Board hand everyone folded to is won whole, on board 0 only.)
+  const twoBoards = new Set(hand.results.map((r) => r.board)).size > 1;
+  const word = variantRules(hand.variant).boards > 1 ? 'Board' : 'Run';
   const nameAt = (seat: number) => {
     const id = hand.seats.find((s) => s.seat === seat)?.playerId ?? view.seats[seat];
     return view.players.find((p) => p.id === id)?.name ?? `Seat ${seat + 1}`;
@@ -130,7 +134,7 @@ export function resultLines(view: RoomView, format: (n: number) => string = form
     if (multiPot && g.potIndexes.length < hand.pots.length) {
       pot = g.potIndexes.length === 1 ? ` (${potName(g.potIndexes[0] ?? 0)})` : '';
     }
-    const board = twoBoards ? `Run ${g.board + 1}: ` : '';
+    const board = twoBoards ? `${word} ${g.board + 1}: ` : '';
     const desc = g.desc ? ` with ${g.desc}` : '';
     return `${board}${names} ${verb} ${format(g.amount)}${pot}${desc}`;
   });
@@ -152,7 +156,10 @@ function roundTo(amount: number, unit: number): number {
   return Math.round(amount / unit) * unit;
 }
 
-/** Quick bet sizes, clamped to the legal range and de-duplicated. */
+/**
+ * Quick bet sizes, clamped to the legal range and de-duplicated. The largest
+ * is labelled "All-in", or "Pot" in pot-limit when the pot is the cap.
+ */
 export function raisePresets(hand: HandView, legal: LegalActions, myBet: number): RaisePreset[] {
   const { minRaiseTo: min, maxRaiseTo: max } = legal;
   const clamp = (n: number) => Math.min(max, Math.max(min, n));
@@ -174,14 +181,17 @@ export function raisePresets(hand: HandView, legal: LegalActions, myBet: number)
         ['Pot', 1],
       ];
   for (const [label, f] of fractions) {
+    // When the pot is the cap, the last button is the pot (rounding must not make a second one).
+    if (label === 'Pot' && !legal.maxIsAllIn) continue;
     out.push({ label, amount: clamp(roundTo(hand.currentBet + f * potAfterCall, unit)) });
   }
-  out.push({ label: 'All-in', amount: max });
+  const top = legal.maxIsAllIn ? 'All-in' : 'Pot';
+  out.push({ label: top, amount: max });
 
-  // Drop sizes that collapse onto the minimum or all-in (keeping those two buttons).
+  // Drop sizes that collapse onto the minimum or the maximum (keeping those two buttons).
   const seen = new Set<number>();
   return out.filter((p, i) => {
-    const isEdge = p.label === 'Min' || p.label === 'All-in';
+    const isEdge = p.label === 'Min' || i === out.length - 1;
     if (!isEdge && (p.amount <= min || p.amount >= max)) return false;
     if (seen.has(p.amount) && !isEdge) return false;
     if (i === out.length - 1 && max === min) return false;

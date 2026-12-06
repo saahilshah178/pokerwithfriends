@@ -60,14 +60,21 @@ export function useTableEvents(): void {
     installAudioUnlock();
     let winIndex = 0;
     let winTimer = 0;
+    // Discards arrive for every seat at once: spread their sounds out a little.
+    let discardIndex = 0;
     const off = onGameEvent((event: GameEvent) => {
       const animations = usePrefs.getState().animations;
       const fx = useFx.getState();
       const myId = useRoom.getState().view?.you.playerId;
       switch (event.t) {
-        case 'handStart':
+        case 'handStart': {
           winIndex = 0;
+          discardIndex = 0;
+          // A different game from the hand before (or a first hand that is not Hold'em): say so before the cards land.
+          const before = previousView?.hand?.variant ?? null;
+          if (event.variant !== before && (before !== null || event.variant !== 'holdem')) fx.announce(event.variant);
           break;
+        }
         case 'deal':
           fx.setDealHand(useRoom.getState().view?.hand?.n ?? null);
           playSound('deal');
@@ -95,6 +102,19 @@ export function useTableEvents(): void {
         }
         case 'street':
           event.cards.forEach((_, i) => playSound('board', 120 + i * 110));
+          // A red river's extra card: one more round of betting, so ring it in.
+          if (event.street.startsWith('red') && event.board === 0) playSound('chime', 260);
+          break;
+        case 'choiceAsk':
+          playSound('chime');
+          break;
+        case 'discard':
+          playSound('fold', Math.min(discardIndex++, 8) * 70);
+          break;
+        case 'redraw':
+          fx.redeal(event.seat);
+          playSound('deal', 300);
+          if (event.cost > 0) playSound('chips');
           break;
         case 'show':
           playSound('deal');
@@ -161,7 +181,10 @@ export function useTurnEffects(view: RoomView): void {
   const hand = view.hand;
   const myTurn = view.you.legal !== null && hand !== null;
   const turnKey = myTurn && hand ? `${hand.n}:${hand.seq}` : null;
-  const deadline = myTurn ? (hand?.actionDeadline ?? null) : null;
+  // A choice step is your decision too (its sound is the `choiceAsk` chime): the same clock ticks and tab flash.
+  const choosing = view.you.mustChoose !== null && hand?.stage === 'choice';
+  const deadline = myTurn ? (hand?.actionDeadline ?? null) : choosing ? (hand?.choice?.deadline ?? null) : null;
+  const alerting = myTurn || choosing;
 
   // Keep pre-actions honest: drop a choice that no longer applies.
   const choice = usePreAction((s) => s.choice);
@@ -207,7 +230,7 @@ export function useTurnEffects(view: RoomView): void {
 
   // Flash the tab title while it is your turn and the tab is in the background.
   useEffect(() => {
-    if (!myTurn) return;
+    if (!alerting) return;
     let flashing = 0;
     let original: string | null = null;
     const stop = () => {
@@ -233,5 +256,5 @@ export function useTurnEffects(view: RoomView): void {
       document.removeEventListener('visibilitychange', onVisibility);
       stop();
     };
-  }, [myTurn]);
+  }, [alerting]);
 }

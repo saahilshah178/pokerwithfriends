@@ -3,9 +3,11 @@
  *
  * Query parameters: `f=<fixture id>` loads a fixture, `ui=0` hides the picker
  * (for screenshots), `panel=1` adds a 360px placeholder where the side panel
- * docks, to check the table at a narrower width.
+ * docks, to check the table at a narrower width, and `sim=deal,next-game,street,choices,win`
+ * runs those simulated events one after another once the fixture is loaded.
  */
-import type { ClientMessage, GameEvent, RoomView } from '@pwf/shared';
+import type { Card, ClientMessage, GameEvent, RoomView, Street } from '@pwf/shared';
+import { streetOfBoardSize, VARIANT_IDS, VARIANTS } from '@pwf/shared';
 import clsx from 'clsx';
 import { FlaskConical, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
@@ -20,7 +22,8 @@ import { usePrefs } from '../store/prefs';
 import type { CardBack, FeltTheme } from '../store/prefs';
 import { emitGameEvents, useRoom } from '../store/room';
 import { useUI } from '../store/ui';
-import { cards } from './dev/build';
+import { useChoicePick } from './choice';
+import { cards, down } from './dev/build';
 import { FIXTURES } from './dev/fixtures';
 import { setSendInterceptor } from './net';
 import { usePreAction } from './preActions';
@@ -32,6 +35,7 @@ function load(id: string): void {
   const fixture = FIXTURES.find((f) => f.id === id) ?? FIXTURES[0]!;
   const view = fixture.build();
   usePreAction.getState().set(null);
+  useChoicePick.setState({ hand: null, kind: null, cards: [], sent: false });
   useRoom.setState({ view, code: view.code, status: 'open', clockOffset: view.serverNow - Date.now() });
   const url = new URL(window.location.href);
   url.searchParams.set('f', fixture.id);
@@ -54,19 +58,24 @@ function describe(message: ClientMessage): string {
 
 // ───────── Simulations: change the view the way the server would, then emit events ─────────
 
-const DECK = cards('Kc 9h 4s Td 2c');
+const DECKS = [cards('Kc 9h 4s Td 2c 7h 3d Jc'), cards('Ac 6h 8s Qd 5c Th 2s 9d')];
+const MY_CARDS = cards('Ad Kd Qc Js 9h');
 
-function simulateDeal() {
+/** Deal the next hand. With `newGame`, as the next variant in the list, which brings up the announcement. */
+function simulateDeal(newGame: boolean) {
   const v = current();
   if (!v?.hand) return;
   const next = structuredClone(v);
   const h = next.hand!;
+  if (newGame) h.variant = VARIANT_IDS[(VARIANT_IDS.indexOf(h.variant) + 1) % VARIANT_IDS.length]!;
+  const rules = VARIANTS[h.variant];
   h.n += 1;
   h.stage = 'betting';
   h.street = 'preflop';
-  h.boards = [[]];
+  h.boards = rules.boards === 2 ? [[], []] : [[]];
   h.results = null;
   h.rabbit = null;
+  h.choice = null;
   h.seats = h.seats.map((s) => ({
     ...s,
     folded: false,
@@ -76,10 +85,11 @@ function simulateDeal() {
     lastAction: null,
     bet: 0,
     handDesc: null,
-    cards: s.playerId === next.you.playerId ? (cards('Ad Kd') as [never, never]) : [null, null],
+    cards: s.playerId === next.you.playerId ? MY_CARDS.slice(0, rules.holeCards) : down(rules.holeCards),
   }));
+  next.you = { ...next.you, shownCards: Array.from({ length: rules.holeCards }, () => false), mustChoose: null, legal: null };
   setView(next);
-  emitGameEvents([{ t: 'handStart', n: h.n }, { t: 'deal' }]);
+  emitGameEvents([{ t: 'handStart', n: h.n, variant: h.variant }, { t: 'deal' }]);
 }
 
 function simulateCollect() {
@@ -109,29 +119,70 @@ function simulateCollect() {
   }, 350);
 }
 
+/** The next street on every board: flop, turn, river, then in Red River another card while the last one is red. */
 function simulateStreet() {
   const v = current();
   if (!v?.hand) return;
   const next = structuredClone(v);
   const h = next.hand!;
-  const board = h.boards[0] ?? [];
-  let added: typeof board;
-  let street: 'flop' | 'turn' | 'river';
-  if (board.length < 3) {
-    added = DECK.slice(0, 3);
-    street = 'flop';
-  } else if (board.length < 5) {
-    added = DECK.slice(board.length, board.length + 1).map((c) => (board.includes(c) ? ('3h' as const) : c));
-    street = board.length === 3 ? 'turn' : 'river';
-  } else {
-    h.boards = [[]];
+  const size = h.boards[0]?.length ?? 0;
+  const red = (c: Card | undefined) => c !== undefined && (c[1] === 'h' || c[1] === 'd');
+  const more = size < 5 || (VARIANTS[h.variant].redRiver && size < 8 && red(h.boards[0]![size - 1]));
+  if (!more) {
+    h.boards = h.boards.map(() => []);
+    h.street = 'preflop';
     setView(next);
     return;
   }
-  h.boards = [[...(board.length < 3 ? [] : board), ...added], ...h.boards.slice(1)];
-  h.street = street;
+  const take = size === 0 ? 3 : 1;
+  const events: GameEvent[] = [];
+  h.boards = h.boards.map((board, b) => {
+    const added = DECKS[b]!.slice(size, size + take);
+    events.push({ t: 'street', street: streetOfBoardSize(size + take)! as Exclude<Street, 'preflop'>, board: b, cards: added });
+    return [...board, ...added];
+  });
+  h.street = streetOfBoardSize(size + take)!;
   setView(next);
-  emitGameEvents([{ t: 'street', street, board: 0, cards: added }]);
+  emitGameEvents(events);
+}
+
+/** Everyone's decision is in: cards are thrown away, turned face up or swapped, as the server would do it. */
+function simulateChoiceDone() {
+  const v = current();
+  const c = v?.hand?.choice;
+  if (!v || !c) return;
+  const next = structuredClone(v);
+  const h = next.hand!;
+  const mine = useChoicePick.getState();
+  const events: GameEvent[] = [];
+  const FACES = cards('Ks 8c Jd 5h 2c Qh');
+  h.seats = h.seats.map((s, k) => {
+    if (!s.cards || s.folded) return s;
+    const me = s.playerId === next.you.playerId;
+    if (c.kind === 'discard') {
+      const drop = me && mine.cards.length === c.count ? mine.cards : s.cards.map((_, i) => i).slice(-c.count);
+      events.push({ t: 'discard', seat: s.seat, count: c.count });
+      return { ...s, cards: s.cards.filter((_, i) => !drop.includes(i)) };
+    }
+    if (c.kind === 'expose') {
+      const at = me && mine.cards.length > 0 ? mine.cards[0]! : k % s.cards.length;
+      const cardsNow = me ? s.cards : s.cards.map((card, i) => (i === at ? FACES[k % FACES.length]! : card));
+      events.push({ t: 'show', seat: s.seat, cards: cardsNow.map((card, i) => (i === at ? card : null)) });
+      if (me) next.you.shownCards = s.cards.map((_, i) => i === at);
+      return { ...s, cards: cardsNow };
+    }
+    // Redraw: every other seat, and you, swap.
+    if (me || k % 2 === 0) {
+      events.push({ t: 'redraw', seat: s.seat, cost: c.cost });
+      return { ...s, cards: me ? cards('7s 7d') : s.cards };
+    }
+    return s;
+  });
+  h.stage = 'betting';
+  h.choice = null;
+  next.you.mustChoose = null;
+  setView(next);
+  emitGameEvents(events);
 }
 
 function simulateWin() {
@@ -194,6 +245,19 @@ export default function DevTable() {
     load(active);
   }, [active]);
 
+  useEffect(() => {
+    const steps = (params.get('sim') ?? '').split(',').filter(Boolean);
+    const run: Record<string, () => void> = {
+      deal: () => simulateDeal(false),
+      'next-game': () => simulateDeal(true),
+      street: simulateStreet,
+      choices: simulateChoiceDone,
+      win: simulateWin,
+    };
+    const timers = steps.map((step, i) => window.setTimeout(() => run[step]?.(), 400 + i * 700));
+    return () => timers.forEach((t) => window.clearTimeout(t));
+  }, []);
+
   const groups = useMemo(() => {
     const map = new Map<string, typeof FIXTURES>();
     for (const f of FIXTURES) map.set(f.group, [...(map.get(f.group) ?? []), f]);
@@ -253,8 +317,14 @@ export default function DevTable() {
             <div className="mt-3 border-t border-line pt-2">
               <div className="px-2 py-1 text-[10px] font-semibold tracking-wider text-faint uppercase">Events</div>
               <div className="flex flex-wrap gap-1 px-1">
-                <button type="button" className="btn btn-secondary btn-sm" onClick={simulateDeal}>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => simulateDeal(false)}>
                   Deal
+                </button>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => simulateDeal(true)}>
+                  Deal next game
+                </button>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={simulateChoiceDone}>
+                  Choices in
                 </button>
                 <button type="button" className="btn btn-secondary btn-sm" onClick={simulateCollect}>
                   Collect bets

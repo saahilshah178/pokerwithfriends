@@ -1,14 +1,18 @@
-import type { BotLevel, Card, HandSeatView, PlayerView, RoomView, SeatRequestView } from '@pwf/shared';
+import type { BotLevel, Card, ChoiceKind, HandSeatView, PlayerView, RoomView, SeatRequestView } from '@pwf/shared';
+import { variantRules } from '@pwf/shared';
 import clsx from 'clsx';
-import { Check, Crown, Hourglass, Moon, Plus, WifiOff, X } from 'lucide-react';
+import { Check, Crown, Eye, Hourglass, Moon, Plus, WifiOff, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { PlayingCard } from '../components/PlayingCard';
+import type { CardSize } from '../components/PlayingCard';
 import { usePrefs } from '../store/prefs';
 import { useUI } from '../store/ui';
 import { useFx } from './fx';
+import { useChoicePick } from './choice';
 import type { SeatBox, SeatMetrics } from './layout';
+import { CARD_WIDTH, heroStep } from './layout';
 import { tableSend, tableSendHost } from './net';
 import { Avatar } from './pieces';
 import { seatInHand, winningCardSet } from './util';
@@ -200,6 +204,8 @@ function RequestPlate({
 
 // ───────── Occupied seat ─────────
 
+const DECIDING: Record<ChoiceKind, string> = { discard: 'Discarding', expose: 'Choosing', redraw: 'Deciding' };
+
 function bubbleFor(hs: HandSeatView, fmt: (n: number) => string): { text: string; tone: string } | null {
   const a = hs.lastAction;
   if (!a) return null;
@@ -241,15 +247,22 @@ function OccupiedSeat({
   const [urgent, setUrgent] = useState(false);
 
   const acting = hand !== null && hand.stage === 'betting' && hand.toAct === box.seat;
-  const deadline = acting ? hand.actionDeadline : null;
-  const totalMs = acting ? hand.actionTotalMs : null;
+  // Everyone with a decision to make (discard, expose, redraw) decides at once, each on the same clock.
+  const choice = hand?.stage === 'choice' ? hand.choice : null;
+  const deciding = choice !== null && choice.pending.includes(box.seat);
+  const decided = choice !== null && !deciding && !!hs?.cards && !hs.folded;
+  const deadline = acting ? hand.actionDeadline : deciding ? choice.deadline : null;
+  const totalMs = acting ? hand.actionTotalMs : deciding ? choice.totalMs : null;
   const complete = hand?.stage === 'complete';
   const showdownish = hand?.stage === 'showdown' || complete;
   const winSet = winningCardSet(hand);
   const won = hs && complete ? hs.won : 0;
   const folded = hs?.folded ?? false;
   const cards = hs?.cards ?? null;
-  const bothVisible = cards !== null && cards[0] !== null && cards[1] !== null;
+  const allVisible = cards !== null && cards.every((c) => c !== null);
+  const exposed = !box.hero && !allVisible && cards !== null && cards.some((c) => c !== null);
+  const handW = cards ? CARD_WIDTH[m.card] * (1 + (cards.length - 1) * opponentStep(cards.length, 'some', CARD_WIDTH[m.card], box.w)) : 0;
+  const doubleBoard = hand !== null && variantRules(hand.variant).boards > 1;
   const isHost = player.id === view.hostId;
   const disconnected = !player.connected && !player.isBot;
   const busted = player.status === 'busted' || (player.stack === 0 && !hs);
@@ -260,14 +273,16 @@ function OccupiedSeat({
 
   // Once cards are on their backs (runout, showdown) the hand and its odds replace the action bubble.
   const revealing = showdownish || hand?.stage === 'runout' || hand?.stage === 'ritVote';
-  const bubble = hs && !revealing ? bubbleFor(hs, fmt) : null;
-  // `handDesc` is for the first board only; after a run-twice, name the hands that actually won.
+  const bubble = hs && !revealing && !choice ? bubbleFor(hs, fmt) : null;
+  // After a run-twice `handDesc` is for the first board only, so name the hands that actually won.
+  // (In Double Board it already names the hand on each board.)
   const wonWith =
-    complete && hand && hand.boards.length > 1 && hand.results
+    complete && hand && hand.boards.length > 1 && !doubleBoard && hand.results
       ? [...new Set(hand.results.filter((r) => r.handDesc && r.winners.some((w) => w.seat === box.seat)).map((r) => r.handDesc!))]
       : [];
   const desc =
-    hs?.handDesc && bothVisible && !folded && revealing ? (wonWith.length > 0 ? wonWith.join(' · ') : hs.handDesc) : null;
+    hs?.handDesc && allVisible && !folded && revealing ? (wonWith.length > 0 ? wonWith.join(' · ') : hs.handDesc) : null;
+  const pick = useChoicePick((s) => (box.hero && hand && choice && s.hand === hand.n && s.kind === choice.kind ? s : null));
   const equity = hs?.equity != null && !complete && !folded ? Math.round(hs.equity * 100) : null;
   // Your action bubble goes beside your plate (right, else left), or above it like everyone else's when neither side has room.
   const roomL = room?.left ?? Infinity;
@@ -287,6 +302,8 @@ function OccupiedSeat({
         : null;
   // Your seat on a phone's long side has its bet under the plate, right beside the board.
   const underPlate = box.hero && Math.abs(box.nx) > 0.7 && anchor.dy > box.h / 2;
+  // At the top or bottom of the felt the bubble points at the board: both boards share one row so it stays clear of the pot.
+  const descRow = doubleBoard && Math.abs(box.nx) < 0.5;
   const stacked = bubbleSide !== null && descSide === bubbleSide && bubble !== null;
   const heroDesc = box.hero && showHandStrength && hs?.handDesc && !revealing && !folded && descSide ? hs.handDesc : null;
   // Beside the plate: the whole plate height, or one half of it each when stacked.
@@ -297,12 +314,12 @@ function OccupiedSeat({
   });
 
   const animateDeal = animations && hand !== null && dealHand === hand.n;
+  const redeal = useFx((s) => s.redeals[box.seat] ?? 0);
+  // A seat at the bottom of the table has its bet just above its cards.
+  const betAbove = anchor.dy < 0 && Math.abs(anchor.dx) < box.w / 2 + 30;
   const nameSize = compact ? 'text-[11px]' : box.hero ? 'text-[13px]' : 'text-xs';
   const stackSize = compact ? 'text-[12px]' : box.hero ? 'text-base' : 'text-sm';
 
-  const cardW = { xs: 26, sm: 34, md: 46, lg: 60, xl: 78 }[m.card];
-  // Face-up cards of other players sit side by side so both can be read; face-down ones overlap.
-  const overlap = box.hero ? Math.round(cardW * 0.12) : bothVisible ? -3 : Math.round(cardW * 0.42);
 
   return (
     <div
@@ -316,26 +333,24 @@ function OccupiedSeat({
       aria-label={`${player.name}, ${fmt(player.stack)} chips`}
     >
       {/* Hole cards */}
-      {cards && (
-        <div className="absolute inset-x-0 top-0 flex justify-center" style={{ height: m.cardH }}>
-          {cards.map((card, i) => {
-            const rot = box.hero ? (i === 0 ? -3 : 3) : bothVisible ? 0 : i === 0 ? -6 : 6;
-            const highlight = card !== null && winSet?.has(card as Card) === true;
-            const dimmed = folded || (winSet !== null && card !== null && !highlight) || (complete && winSet !== null && card === null);
-            return (
-              <motion.div
-                key={`${hand?.n ?? 0}-${i}`}
-                style={{ marginLeft: i === 0 ? 0 : -overlap, transformOrigin: 'bottom center', zIndex: i }}
-                initial={animateDeal ? { opacity: 0, x: toCenter.dx * 0.8, y: toCenter.dy * 0.8, scale: 0.4, rotate: 0 } : false}
-                animate={{ opacity: 1, x: 0, y: 0, scale: 1, rotate: rot }}
-                transition={{ duration: 0.32, ease: 'easeOut', delay: animateDeal ? box.slot * 0.05 + i * 0.22 : 0 }}
-              >
-                <PlayingCard card={card} size={m.card} dimmed={dimmed} highlight={highlight} />
-              </motion.div>
-            );
-          })}
-        </div>
-      )}
+      <HoleCards
+        cards={cards ?? []}
+        hero={box.hero}
+        size={m.card}
+        height={m.cardH}
+        boxW={box.w}
+        handN={hand?.n ?? 0}
+        redeal={redeal}
+        dealing={animateDeal}
+        slot={box.slot}
+        toCenter={toCenter}
+        folded={folded}
+        complete={complete}
+        winSet={winSet}
+        shown={box.hero ? view.you.shownCards : []}
+        marks={new Map((pick?.cards ?? []).map((i) => [i, pick!.kind === 'expose' ? 'expose' : 'discard'] as const))}
+        liftRoom={betAbove ? Math.max(0, -box.h / 2 - (anchor.dy + (compact ? 9 : 12)) - 2) : Infinity}
+      />
 
       {/* Result: chips won and the hand, placed in front of the seat where its bet would be */}
       <AnimatePresence>
@@ -386,9 +401,9 @@ function OccupiedSeat({
                   compact ? 'max-w-[150px] px-1.5 py-0.5 text-[10px]' : 'px-2.5 py-0.5 text-[11px]',
                   won > 0 ? 'border border-gold/60 bg-black/80 text-gold' : 'border border-white/10 bg-black/75 text-ink',
                 )}
-                style={underPlate ? { whiteSpace: 'normal', borderRadius: 10 } : undefined}
+                style={descRow ? { maxWidth: 280 } : underPlate || doubleBoard ? { whiteSpace: 'normal', borderRadius: 10 } : undefined}
               >
-                {desc}
+                <HandDesc text={desc} perBoard={doubleBoard} inline={descRow} />
               </div>
             )}
           </motion.div>
@@ -411,7 +426,7 @@ function OccupiedSeat({
             style={room ? { maxWidth: Math.min(descSide === 'left' ? room.left : room.right, compact ? 110 : 220) } : undefined}
             title={heroDesc}
           >
-            {heroDesc}
+            <HandDesc text={heroDesc} perBoard={doubleBoard} />
           </div>
         </div>
       )}
@@ -490,10 +505,17 @@ function OccupiedSeat({
       <div
         className={clsx(
           'pointer-events-none absolute z-20 flex',
-          !bubbleSide ? 'inset-x-0 justify-center' : stacked ? 'items-end pb-px' : 'items-center',
+          !bubbleSide ? (exposed ? '' : 'inset-x-0 justify-center') : stacked ? 'items-end pb-px' : 'items-center',
           bubbleSide === 'left' && 'justify-end',
         )}
-        style={bubbleSide ? besideStyle(bubbleSide, stacked ? 'top' : null) : { bottom: m.plateH + 2 }}
+        style={
+          bubbleSide
+            ? besideStyle(bubbleSide, stacked ? 'top' : null)
+            : exposed
+              ? // Beside a forced face-up card (Face-Up Hold'em) rather than over it, on the side towards the table's middle.
+                { bottom: m.plateH + 2, ...(box.nx < -0.3 ? { right: box.w / 2 + handW / 2 + 3 } : { left: box.w / 2 + handW / 2 + 3 }) }
+              : { bottom: m.plateH + 2 }
+        }
       >
         <AnimatePresence mode="popLayout">
           {bubble ? (
@@ -506,6 +528,30 @@ function OccupiedSeat({
               className={clsx('pwf-bubble chips', compact ? 'px-1.5 py-0.5 text-[10px]' : 'px-2.5 py-0.5 text-xs', bubble.tone)}
             >
               {bubble.text}
+            </motion.div>
+          ) : deciding ? (
+            <motion.div
+              key={`deciding-${hand?.n}`}
+              initial={animations ? { opacity: 0, scale: 0.5, y: 4 } : false}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.8 }}
+              className={clsx(
+                'pwf-bubble flex items-center gap-1 border border-white/15 bg-black/75 text-ink',
+                compact ? 'px-1.5 py-0.5 text-[10px]' : 'px-2.5 py-0.5 text-xs',
+              )}
+            >
+              <Hourglass size={compact ? 9 : 11} className="pwf-urgent-text text-gold" />
+              {DECIDING[choice.kind]}…
+            </motion.div>
+          ) : decided ? (
+            <motion.div
+              key={`decided-${hand?.n}`}
+              initial={animations ? { opacity: 0, scale: 0.5 } : false}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.8 }}
+              className={clsx('pwf-bubble flex items-center gap-1 bg-surface-3 text-muted', compact ? 'px-1.5 py-0.5 text-[10px]' : 'px-2 py-0.5 text-[11px]')}
+            >
+              <Check size={compact ? 9 : 11} strokeWidth={3} /> Ready
             </motion.div>
           ) : away && !hs ? (
             <div className={clsx('pwf-bubble flex items-center gap-1 bg-surface-3 text-muted', compact ? 'px-1.5 py-0.5 text-[10px]' : 'px-2 py-0.5 text-[11px]')}>
@@ -542,5 +588,163 @@ function OccupiedSeat({
         )}
       </AnimatePresence>
     </div>
+  );
+}
+
+// ───────── Hole cards ─────────
+
+/**
+ * Gap between neighbouring hole cards of another player, as a fraction of the
+ * card width. Face-down cards only need to show how many there are; face-up
+ * ones (a showdown) keep each card's corner readable, side by side when there
+ * is room.
+ */
+function opponentStep(count: number, faceUp: 'none' | 'some' | 'all', cardW: number, boxW: number): number {
+  const down = count <= 2 ? 0.58 : count === 3 ? 0.42 : count === 4 ? 0.34 : 0.3;
+  if (faceUp === 'none' || count < 2) return down;
+  // A forced face-up card (Face-Up Hold'em) is drawn on top of the backs, so it only needs a little more room.
+  if (faceUp === 'some') return Math.max(down, 0.62);
+  const sideBySide = 1 + 3 / cardW;
+  return Math.min(sideBySide, Math.max(0.55, (boxW + 16 - cardW) / ((count - 1) * cardW)));
+}
+
+/** Your pick in a discard or expose decision, shown on the cards at your seat too. */
+export type CardMark = 'discard' | 'expose';
+
+interface HoleCardsProps {
+  cards: (Card | null)[];
+  hero: boolean;
+  size: CardSize;
+  height: number;
+  boxW: number;
+  handN: number;
+  /** Changes when the seat swaps its cards for new ones (Hollywood), so they are dealt again. */
+  redeal: number;
+  /** The hand was just dealt: cards fly in from the middle, seat by seat. */
+  dealing: boolean;
+  slot: number;
+  toCenter: { dx: number; dy: number };
+  folded: boolean;
+  complete: boolean;
+  winSet: Set<Card> | null;
+  /** Your own cards the table can see (Face-Up Hold'em, or shown after the hand). */
+  shown: boolean[];
+  marks: Map<number, CardMark>;
+  /** How far a card may rise above the seat before it reaches the seat's own bet. */
+  liftRoom: number;
+}
+
+/**
+ * Any number of hole cards, fanned around the seat's centre. Cards are placed
+ * by offset rather than by flow so that when one is thrown away the others
+ * slide together while it flies to the middle of the table.
+ */
+function HoleCards(p: HoleCardsProps) {
+  const animations = usePrefs((s) => s.animations);
+  const n = p.cards.length;
+  const w = CARD_WIDTH[p.size];
+  const faceUp = p.cards.every((c) => c !== null) ? 'all' : p.cards.some((c) => c !== null) ? 'some' : 'none';
+  const step = w * (p.hero ? heroStep(n) : opponentStep(n, faceUp, w, p.boxW));
+  const mid = (n - 1) / 2;
+  // Cards that arrive after this hand's first render are a redraw, not the deal: no seat-by-seat delay.
+  const rendered = useRef<number | null>(null);
+  const firstRender = rendered.current !== p.handN;
+  useEffect(() => {
+    rendered.current = p.handN;
+  }, [p.handN]);
+
+  return (
+    <div className="pointer-events-none absolute inset-x-0 top-0" style={{ height: p.height }}>
+      <AnimatePresence initial={p.dealing && animations}>
+        {p.cards.map((card, i) => {
+          const off = i - mid;
+          const up = card !== null;
+          const fanned = p.hero || faceUp !== 'all';
+          const rot = !fanned ? 0 : p.hero ? off * (n <= 2 ? 6 : 4) : off * (n <= 2 ? 12 : 6);
+          // A gentle arc: outer cards sit a little lower.
+          const arc = !fanned || n <= 2 ? 0 : off * off * (p.hero ? 1.6 : 1);
+          // Another player's forced face-up card stands up out of the hand, clear of the action bubble.
+          const lift = !p.hero && faceUp === 'some' && up ? Math.round(Math.min(p.height * 0.3, p.liftRoom)) : 0;
+          const mark = p.marks.get(i);
+          const highlight = up && p.winSet?.has(card) === true;
+          const dimmed =
+            p.folded || mark === 'discard' || (p.winSet !== null && up && !highlight) || (p.complete && p.winSet !== null && !up);
+          // Your own cards keep their identity by value, so the right one leaves on a discard; others by position.
+          const key = `${p.handN}-${p.redeal}-${p.hero && up ? card : i}`;
+          return (
+            <motion.div
+              key={key}
+              className="absolute top-0"
+              style={{
+                left: '50%',
+                marginLeft: -w / 2,
+                transformOrigin: 'bottom center',
+                zIndex: !p.hero && faceUp === 'some' && up ? n + i : i,
+              }}
+              initial={animations ? { opacity: 0, x: p.toCenter.dx * 0.8, y: p.toCenter.dy * 0.8, scale: 0.4, rotate: 0 } : false}
+              animate={{ opacity: 1, x: off * step, y: arc - lift + (mark === 'discard' ? 8 : mark === 'expose' ? -8 : 0), scale: 1, rotate: lift ? 0 : rot }}
+              exit={
+                animations
+                  ? { opacity: 0, x: p.toCenter.dx * 0.45, y: p.toCenter.dy * 0.45, scale: 0.5, rotate: rot * 3, transition: { duration: 0.45, ease: 'easeIn' } }
+                  : { opacity: 0, transition: { duration: 0 } }
+              }
+              transition={{
+                duration: 0.32,
+                ease: 'easeOut',
+                delay: !firstRender ? 0.25 + i * 0.1 : p.dealing ? p.slot * 0.05 + i * (n > 2 ? 0.14 : 0.22) : 0,
+              }}
+            >
+              <FlipCard card={card} size={p.size} dimmed={dimmed} highlight={highlight || mark === 'expose'} />
+              {/* Which of your cards the table can see, unless it sees them all. */}
+              {p.hero && p.shown[i] && !p.shown.every(Boolean) && (
+                <span
+                  className="absolute top-1 right-1 flex h-[18px] w-[18px] items-center justify-center rounded-full bg-gold text-black shadow"
+                  title="Everyone can see this card"
+                  aria-label="Face up for everyone"
+                >
+                  <Eye size={11} strokeWidth={2.5} />
+                </span>
+              )}
+            </motion.div>
+          );
+        })}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+/** A card that turns over when it goes from face down to face up (a show, or a forced face-up card). */
+function FlipCard({ card, size, dimmed, highlight }: { card: Card | null; size: CardSize; dimmed: boolean; highlight: boolean }) {
+  const animations = usePrefs((s) => s.animations);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+  }, []);
+  return (
+    <motion.div
+      key={card ?? 'down'}
+      initial={animations && mounted.current && card !== null ? { rotateY: 90, scale: 1.1 } : false}
+      animate={{ rotateY: 0, scale: 1 }}
+      transition={{ duration: 0.3, ease: 'easeOut' }}
+      style={{ transformPerspective: 600 }}
+    >
+      <PlayingCard card={card} size={size} dimmed={dimmed} highlight={highlight} />
+    </motion.div>
+  );
+}
+
+/** A hand description; in Double Board ("Flush · Two Pair") one line per board, numbered like the boards. */
+function HandDesc({ text, perBoard, inline = false }: { text: string; perBoard: boolean; inline?: boolean }) {
+  const parts = perBoard ? text.split(' · ') : [text];
+  if (parts.length < 2) return <>{text}</>;
+  return (
+    <span className={clsx('flex py-px', inline ? 'items-center gap-2' : 'flex-col gap-px')}>
+      {parts.map((part, b) => (
+        <span key={b} className="flex items-center gap-1 truncate">
+          <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full bg-white/15 text-[9px] leading-none">{b + 1}</span>
+          <span className="truncate">{part}</span>
+        </span>
+      ))}
+    </span>
   );
 }

@@ -30,7 +30,7 @@ function Screen({ view }: { view: RoomView }) {
       <div className="relative min-h-0 flex-1">
         <Table view={view} />
       </div>
-      <ActionBar view={view} compact={compact} />
+      <ActionBar view={view} compact={compact} wide={compact && width >= 600} />
     </div>
   );
 }
